@@ -1,6 +1,6 @@
 // HOTO -> Installation V3 (D-111): "How fast do HOTOs become installs, and where do they wait?"
 //  1. Cluster table (All / BAU / Expansion): HOTOs MTD, installs MTD split by HOTO month (M0 / M1 / M2+, D-125), HOTO -> install P50 / P75 / P90,
-//     not installed, crossed P90 (older than the cluster's own P90 TAT, D-134), stuck at stage (global stuck rule), over 90 days.
+//     not installed, crossed P90 (older than the cluster's own P90 TAT, D-134), over 90 days (Stuck at stage removed, D-136).
 //  2. Trend: HOTO -> install P50 / P90 by month or week (D-134: conversion and the day view taken out).
 //     1 and 2 share a filter row: State -> Cluster -> Payment mode (D-134).
 //  3–5 (D-133, the Control Tower's "This month" tab): 3. installation vintage mix M0–M5+ (payment mode, MTD / entire month);
@@ -78,20 +78,16 @@ export function render(main, { data, state, setState, ctx }) {
     const rs = M.groupBy(rows1, cl)(name), r2 = M.groupBy(p2r1, cl2)(name);
     const hotos = rs.filter((x) => inR(x[ci.hoto_day], ctx.cur));
     const ins = installsBy(r2);  // D-125: installs this month, split by the HOTO month they came from
-    const tat = M.hotoToInstall(data, r2, ctx.cur), pend = pendOf(name), stuck = pend.filter(push.isStuck), old = pend.filter((x) => x[pci.days_since_hoto] > 90);
+    const tat = M.hotoToInstall(data, r2, ctx.cur), pend = pendOf(name), old = pend.filter((x) => x[pci.days_since_hoto] > 90);
     const crossed = tat.p90 == null ? [] : pend.filter((x) => x[pci.days_since_hoto] > tat.p90);  // D-134
     return { name, hotos, nH: hotos.length, ...ins, p50: tat.p50, p75: tat.p75, p90: tat.p90, nTat: tat.count,
-      pend, nP: pend.length, crossed, nC: tat.p90 == null ? null : crossed.length, stuck, nS: stuck.length, old, nO: old.length };
+      pend, nP: pend.length, crossed, nC: tat.p90 == null ? null : crossed.length, old, nO: old.length };
   };
   const cRows = clusters1.map(cRow);
   const ageCell = (k) => (v, r) => { const xs = r[k] || [];
     return el("span", { class: "split-cell" }, [!xs.length ? fmtInt(xs.length) : btn(xs.length, () => openInst(`${r.name} · installs ${ctx.curText} · ${AGE[k]}`, xs)),
       el("small", { text: r.nI ? `${Math.round((100 * xs.length) / r.nI)}%` : "–" })]); };
   const dCell = (v) => (v == null ? "–" : `${Math.round(v)} d`);
-  // D-134: Stuck explained. Limits = days from HOTO by which most projects in India reach each stage (the top bar's stuck rule)
-  const lim = [...push.p90].filter(([, v]) => v != null), limTxt = lim.map(([k, v]) => `${k.replace(" (P1 collected / RFD)", "").replace(" (permit)", "")} ${Math.round(v)} d`).join(" · ");
-  const limMax = lim.length ? Math.max(...lim.map(([, v]) => v)) : null, sancLim = push.p90.get("Sanction (permit)");
-  const ruleTxt = ctx.stuckRule === "p50x2" ? "past twice the day by which half the projects in India reach it" : "past the day by which 9 in 10 projects in India reach it";
   const cols = [
     { key: "name", label: "Cluster" },
     { key: "nH", label: "HOTOs MTD", num: true, fmt: (v, r) => (btn(v, () => openHotos(`${r.name} · HOTOs ${ctx.curText}`, r.hotos))) },
@@ -105,8 +101,6 @@ export function render(main, { data, state, setState, ctx }) {
     { key: "nP", label: "Not installed", num: true, tip: "Active projects with HOTO done, not installed (live)", fmt: (v, r) => (btn(v, () => openPend(`${r.name} · not installed`, r.pend))) },
     { key: "nC", label: "Crossed P90", num: true, tip: "Not installed, and older than this row's P90: HOTO more days ago than the P90 column (the days 9 in 10 of this month's installs took from HOTO)",
       fmt: (v, r) => (v == null ? "–" : btn(v, () => openPend(`${r.name} · not installed, older than its P90 (${Math.round(r.p90)} d)`, r.crossed))) },
-    { key: "nS", label: "Stuck at stage", num: true, tip: `Not installed, still waiting for a stage, and ${ruleTxt} (stuck rule ${R}, top bar).\nLimits in days from HOTO: ${limTxt}.${limMax != null && limMax < 90 ? `\nSo every project more than ${Math.round(limMax)} days after HOTO is stuck, and > 90 days is always part of Stuck.` : ""}`,
-      fmt: (v, r) => (btn(v, () => openPend(`${r.name} · stuck at stage`, r.stuck))) },
     { key: "nO", label: "> 90 days", num: true, tip: "Active, HOTO more than 90 days ago, not installed", fmt: (v, r) => (btn(v, () => openPend(`${r.name} · not installed > 90 days`, r.old))) },
   ];
   const totalOf = (rs, name) => {
@@ -115,20 +109,15 @@ export function render(main, { data, state, setState, ctx }) {
     const pendAll = rs.flatMap((r) => r.pend), crossed = tat.p90 == null ? [] : pendAll.filter((x) => x[pci.days_since_hoto] > tat.p90);  // against the total's own P90
     // D-135: the total row carries its lists, so its counts open them like a cluster's
     return { footer: true, name, hotos: rs.flatMap((r) => r.hotos), nH: s("nH"), ...installsBy(sub2), p50: tat.p50, p75: tat.p75, p90: tat.p90,
-      pend: pendAll, nP: s("nP"), crossed, nC: tat.p90 == null ? null : crossed.length, stuck: rs.flatMap((r) => r.stuck), nS: s("nS"), old: rs.flatMap((r) => r.old), nO: s("nO") };
+      pend: pendAll, nP: s("nP"), crossed, nC: tat.p90 == null ? null : crossed.length, old: rs.flatMap((r) => r.old), nO: s("nO") };
   };
   const sumParts = (t) => [el("span", {}, ["HOTOs ", el("b", { text: fmtInt(t.nH) })]), el("span", {}, ["Installs ", el("b", { text: fmtInt(t.nI) })]),
-    el("span", {}, ["P50 ", el("b", { text: dCell(t.p50) })]), el("span", {}, ["Stuck at stage ", el("b", { text: fmtInt(t.nS) })])];
+    el("span", {}, ["P50 ", el("b", { text: dCell(t.p50) })])];
   const allT = totalOf(cRows, "All clusters");
   const shareOf = (n) => (allT.nI ? `${Math.round((100 * n) / allT.nI)}%` : "–");
   main.append(block(1, "HOTO → installation by cluster", `${ctx.curText} · ${ctx.curRange} · installs this month split by the month of their HOTO · TAT of projects installed this month · pipeline live (active) · cohort conversion (M0 / M1 / M2+ of each HOTO month) is on # of HOTOs · click a count for its projects${bf.note}`,
     bf.node,
-    el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nH)} HOTOs · ${fmtInt(allT.nI)} installs: ${fmtInt(allT.nM0)} from M0 HOTOs (${shareOf(allT.nM0)}), ${fmtInt(allT.nM1)} from M1 (${shareOf(allT.nM1)}), ${fmtInt(allT.nM2)} from M2+ (${shareOf(allT.nM2)}) · HOTO → install P50 ${dCell(allT.p50)} · ${fmtInt(allT.nP)} not installed: ${allT.nC == null ? "" : `${fmtInt(allT.nC)} crossed P90 (${dCell(allT.p90)}), `}${fmtInt(allT.nS)} stuck at stage, ${fmtInt(allT.nO)} over 90 days` }),
-    el("div", { class: "explain" }, [el("b", { text: "Three ways to read the pipeline. " }),
-      `Crossed P90 = not installed and older than the cluster's own HOTO → install P90 (the P90 column). `,
-      `Stuck at stage = still waiting for a stage, and ${ruleTxt}${lim.length ? ` (limits ${Math.round(Math.min(...lim.map(([, v]) => v)))}–${Math.round(limMax)} days from HOTO by stage; hover the header for each)` : ""}, so a project can be stuck long before it crosses P90. `,
-      `> 90 days = HOTO more than 90 days ago.`,
-      sancLim != null && allT.p90 != null ? ` Example: ${Math.round(sancLim) + 2} days after HOTO and still waiting for the sanction letter (limit ${Math.round(sancLim)} d) is stuck at stage, but has not crossed a ${Math.round(allT.p90)}-day P90.` : ""]),
+    el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nH)} HOTOs · ${fmtInt(allT.nI)} installs: ${fmtInt(allT.nM0)} from M0 HOTOs (${shareOf(allT.nM0)}), ${fmtInt(allT.nM1)} from M1 (${shareOf(allT.nM1)}), ${fmtInt(allT.nM2)} from M2+ (${shareOf(allT.nM2)}) · HOTO → install P50 ${dCell(allT.p50)} · ${fmtInt(allT.nP)} not installed: ${allT.nC == null ? "" : `${fmtInt(allT.nC)} crossed P90 (${dCell(allT.p90)}), `}${fmtInt(allT.nO)} over 90 days` }),
     tierTable({ rows: cRows, cols, totalOf, sumParts, tier: state.tier, onTier: (v) => setState({ tier: v }), sortKey: "nH", sortDir: -1 })));
 
   // ---------------- 2 · trend: HOTO -> install TAT (D-134: TAT only, by month or week; follows the filter row of table 1)
@@ -405,7 +394,7 @@ export function render(main, { data, state, setState, ctx }) {
   const pendSm = M.p1Pending(data, { ...state, hideCancelled: false }).filter((x) => { const s = label(f, "state", x[pci.state]); return s === "active" || (holdOn && s === "on-hold"); });
   const yard = M.stageP90s(data, ctx);
   const stageOf = (x) => label(f, "next_stage", x[pci.next_stage]);
-  const late = push.isStuck;  // same rule as the Stuck counts
+  const late = push.isStuck;  // the top bar's stuck rule
   const omsOf = (x) => { const v = label(f, "status", x[pci.status]); return v && v !== "—" ? v : "No status"; };
   main.append(block(9, "Where HOTOs wait: cluster × stage", `${fmtInt(pendSm.length)} with HOTO done, not installed (${holdOn ? "active + on-hold" : "active"}) · live · late = past the stage's limit (${R})`,
     el("div", { class: "card-actions", style: { marginBottom: "10px", justifyContent: "flex-start", gap: "10px" } }, [
