@@ -1,19 +1,23 @@
 // HOTO -> Installation V3 (D-111): "How fast do HOTOs become installs, and where do they wait?"
 //  1. Cluster table (All / BAU / Expansion): HOTOs MTD, installs MTD split by HOTO month (M0 / M1 / M2+, D-125), HOTO -> install P50 / P75 / P90,
-//     not installed, stuck (global stuck rule), over 90 days.
-//  2. Trend: M0 / M1 / M2 conversion by month, or HOTO -> install P50 / P90 by month / week / day.
-//  3–7 (D-133, the Control Tower's "This month" tab): 3. installation vintage mix M0–M5+ (payment mode, MTD / entire month);
-//     4. the same with State -> Cluster -> Payment mode and DISCOM work filters; 5. HOTOs per month, MTD vs full month, by payment mode;
-//     6. M0 / M1 / M2 MTD by state or cluster, this month vs last; 7. DISCOM work impact on M0 / M1. 5–7 follow block 4's filters.
-//  8. HOTO-day skew (Prasanna's TAT brief): share of HOTOs installed in the same month, by HOTO day of month.
-//  9. Cluster x lane TAT with the network's best per lane (the brief's "art of the possible").
-// 10. Cluster x stage (Pre-RTI / RTI / Post-RTI, or OMS status).  11. People.  12. Month on month (above the list, D-123).  13. Not-installed list.
+//     not installed, crossed P90 (older than the cluster's own P90 TAT, D-134), stuck at stage (global stuck rule), over 90 days.
+//  2. Trend: HOTO -> install P50 / P90 by month or week (D-134: conversion and the day view taken out).
+//     1 and 2 share a filter row: State -> Cluster -> Payment mode (D-134).
+//  3–5 (D-133, the Control Tower's "This month" tab): 3. installation vintage mix M0–M5+ (payment mode, MTD / entire month);
+//     4. the same with State -> Cluster -> Payment mode and DISCOM work filters, and the HOTOs per month (MTD vs full month) under the
+//     same filters (D-134: one block); 5. M0 / M1 / M2 MTD by state or cluster, this month vs last, or M0+M1 / M0+M1+M2 MTD (D-135)
+//     (follows block 4's filters). (D-134: the DISCOM work impact table was removed.)
+//  6. M0+M1 and M0+M1+M2 MTD of the last 5 months, every month cut at the same day (D-135; follows block 4's filters).
+//  7. When in the month HOTOs land (Prasanna's TAT brief): HOTOs, share of the cluster's HOTOs and share installed in the same month, by HOTO day.
+//  8. Cluster x lane TAT with the network's best per lane (the brief's "art of the possible").
+//  9. Cluster x stage (Pre-RTI / RTI / Post-RTI, or OMS status).  10. People.  11. Month on month (above the list, D-123).  12. Not-installed list.
+//  Table 1's total row opens its lists too (D-135).
 // Definitions: docs/metrics/p1-hoto-to-install.md, docs/metrics/stage-glossary.md, docs/dashboard/redesign-v3-pages-proposal.md.
 import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, fmtDay, monthKey, monthBounds, monthLabel, monthsBetween, shiftMonth } from "../data.js";
 import { fmtInt, percentile } from "../stats.js";
 import * as M from "../metrics.js";
-import { momTables, block, tierTable, openList, stageMatrix, daySpanOf, daySpanSwitch, chartClusters, peopleBoard, blockFilters, deferred } from "../layout.js";
+import { momTables, block, tierTable, openList, stageMatrix, peopleBoard, blockFilters, deferred } from "../layout.js";
 import { lineChart, barChart, stackedBarChart, withTable } from "../charts.js";
 import { p1FactList, p2FactList, p1PendingList } from "../lists.js";
 import { pushModel } from "../push.js";
@@ -64,76 +68,81 @@ export function render(main, { data, state, setState, ctx }) {
   const push = pushModel(data, state, ctx);  // active not-installed projects per cluster, with the stuck rule
   // clusters with HOTOs in the data, plus any cluster that only has old pending projects, so totals match the pipeline
   const clusters = [...new Set([...rows.map(cl), ...push.clusters])].filter((k) => !SKIP.has(k));
+  // D-134: table 1 and graph 2 share one filter row (State -> Cluster -> Payment mode), as on # of HOTOs and Installations (D-132);
+  // it narrows the HOTOs, the installs and the live pipeline alike. The blocks below keep the whole page.
+  const bf = blockFilters(state, setState, "p1Top", f, rows, { title: "Table 1 + graph 2" });
+  const rows1 = bf.note ? rows.filter(bf.keep) : rows, p2r1 = bf.note ? p2r.filter(bf.keepIn(p2, p2.ci)) : p2r;
+  const pKeep = bf.keepIn(f, pci), pendOf = (name) => (bf.note ? push.of(name).filter(pKeep) : push.of(name));
+  const clusters1 = bf.note ? [...new Set([...rows1.map(cl), ...push.clusters.filter((k) => pendOf(k).length)])].filter((k) => !SKIP.has(k)) : clusters;
   const cRow = (name) => {
-    const rs = M.groupBy(rows, cl)(name), r2 = M.groupBy(p2r, cl2)(name);
+    const rs = M.groupBy(rows1, cl)(name), r2 = M.groupBy(p2r1, cl2)(name);
     const hotos = rs.filter((x) => inR(x[ci.hoto_day], ctx.cur));
     const ins = installsBy(r2);  // D-125: installs this month, split by the HOTO month they came from
-    const tat = M.hotoToInstall(data, r2, ctx.cur), pend = push.of(name), stuck = push.stuck(name), old = pend.filter((x) => x[pci.days_since_hoto] > 90);
+    const tat = M.hotoToInstall(data, r2, ctx.cur), pend = pendOf(name), stuck = pend.filter(push.isStuck), old = pend.filter((x) => x[pci.days_since_hoto] > 90);
+    const crossed = tat.p90 == null ? [] : pend.filter((x) => x[pci.days_since_hoto] > tat.p90);  // D-134
     return { name, hotos, nH: hotos.length, ...ins, p50: tat.p50, p75: tat.p75, p90: tat.p90, nTat: tat.count,
-      pend, nP: pend.length, stuck, nS: stuck.length, old, nO: old.length };
+      pend, nP: pend.length, crossed, nC: tat.p90 == null ? null : crossed.length, stuck, nS: stuck.length, old, nO: old.length };
   };
-  const cRows = clusters.map(cRow);
+  const cRows = clusters1.map(cRow);
   const ageCell = (k) => (v, r) => { const xs = r[k] || [];
-    return el("span", { class: "split-cell" }, [r.footer || !xs.length ? fmtInt(xs.length) : btn(xs.length, () => openInst(`${r.name} · installs ${ctx.curText} · ${AGE[k]}`, xs)),
+    return el("span", { class: "split-cell" }, [!xs.length ? fmtInt(xs.length) : btn(xs.length, () => openInst(`${r.name} · installs ${ctx.curText} · ${AGE[k]}`, xs)),
       el("small", { text: r.nI ? `${Math.round((100 * xs.length) / r.nI)}%` : "–" })]); };
   const dCell = (v) => (v == null ? "–" : `${Math.round(v)} d`);
+  // D-134: Stuck explained. Limits = days from HOTO by which most projects in India reach each stage (the top bar's stuck rule)
+  const lim = [...push.p90].filter(([, v]) => v != null), limTxt = lim.map(([k, v]) => `${k.replace(" (P1 collected / RFD)", "").replace(" (permit)", "")} ${Math.round(v)} d`).join(" · ");
+  const limMax = lim.length ? Math.max(...lim.map(([, v]) => v)) : null, sancLim = push.p90.get("Sanction (permit)");
+  const ruleTxt = ctx.stuckRule === "p50x2" ? "past twice the day by which half the projects in India reach it" : "past the day by which 9 in 10 projects in India reach it";
   const cols = [
     { key: "name", label: "Cluster" },
-    { key: "nH", label: "HOTOs MTD", num: true, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(v, () => openHotos(`${r.name} · HOTOs ${ctx.curText}`, r.hotos))) },
-    { key: "nI", label: "Installs MTD", num: true, tip: "Projects installed this month (task 039B)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(v, () => openInst(`${r.name} · installs ${ctx.curText}`, r.inst))) },
+    { key: "nH", label: "HOTOs MTD", num: true, fmt: (v, r) => (btn(v, () => openHotos(`${r.name} · HOTOs ${ctx.curText}`, r.hotos))) },
+    { key: "nI", label: "Installs MTD", num: true, tip: "Projects installed this month (task 039B)", fmt: (v, r) => (btn(v, () => openInst(`${r.name} · installs ${ctx.curText}`, r.inst))) },
     { key: "nM0", label: "From M0 HOTOs", num: true, tip: "Installs this month whose HOTO was this month; small = share of the installs", fmt: ageCell("i0") },
     { key: "nM1", label: "From M1 HOTOs", num: true, tip: "Installs this month whose HOTO was last month", fmt: ageCell("i1") },
     { key: "nM2", label: "From M2+ HOTOs", num: true, tip: "Installs this month whose HOTO was two or more months ago (or has no HOTO date)", fmt: ageCell("i2") },
     { key: "p50", label: "HOTO → install P50", num: true, tip: "Projects installed this month: days from HOTO to installation", fmt: dCell },
     { key: "p75", label: "P75", num: true, fmt: dCell },
     { key: "p90", label: "P90", num: true, fmt: dCell },
-    { key: "nP", label: "Not installed", num: true, tip: "Active projects with HOTO done, not installed (live)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(v, () => openPend(`${r.name} · not installed`, r.pend))) },
-    { key: "nS", label: "Stuck", num: true, tip: `Active, past its stage's limit in days from HOTO (stuck rule: ${R})`, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(v, () => openPend(`${r.name} · stuck`, r.stuck))) },
-    { key: "nO", label: "> 90 days", num: true, tip: "Active, HOTO more than 90 days ago, not installed", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(v, () => openPend(`${r.name} · not installed > 90 days`, r.old))) },
+    { key: "nP", label: "Not installed", num: true, tip: "Active projects with HOTO done, not installed (live)", fmt: (v, r) => (btn(v, () => openPend(`${r.name} · not installed`, r.pend))) },
+    { key: "nC", label: "Crossed P90", num: true, tip: "Not installed, and older than this row's P90: HOTO more days ago than the P90 column (the days 9 in 10 of this month's installs took from HOTO)",
+      fmt: (v, r) => (v == null ? "–" : btn(v, () => openPend(`${r.name} · not installed, older than its P90 (${Math.round(r.p90)} d)`, r.crossed))) },
+    { key: "nS", label: "Stuck at stage", num: true, tip: `Not installed, still waiting for a stage, and ${ruleTxt} (stuck rule ${R}, top bar).\nLimits in days from HOTO: ${limTxt}.${limMax != null && limMax < 90 ? `\nSo every project more than ${Math.round(limMax)} days after HOTO is stuck, and > 90 days is always part of Stuck.` : ""}`,
+      fmt: (v, r) => (btn(v, () => openPend(`${r.name} · stuck at stage`, r.stuck))) },
+    { key: "nO", label: "> 90 days", num: true, tip: "Active, HOTO more than 90 days ago, not installed", fmt: (v, r) => (btn(v, () => openPend(`${r.name} · not installed > 90 days`, r.old))) },
   ];
   const totalOf = (rs, name) => {
-    const names = new Set(rs.map((r) => r.name)), sub = rows.filter((x) => names.has(cl(x))), sub2 = p2r.filter((x) => names.has(cl2(x)));
+    const names = new Set(rs.map((r) => r.name)), sub = rows1.filter((x) => names.has(cl(x))), sub2 = p2r1.filter((x) => names.has(cl2(x)));
     const tat = M.hotoToInstall(data, sub2, ctx.cur), s = (k) => rs.reduce((a, r) => a + r[k], 0);
-    return { footer: true, name, nH: s("nH"), ...installsBy(sub2), p50: tat.p50, p75: tat.p75, p90: tat.p90, nP: s("nP"), nS: s("nS"), nO: s("nO") };
+    const pendAll = rs.flatMap((r) => r.pend), crossed = tat.p90 == null ? [] : pendAll.filter((x) => x[pci.days_since_hoto] > tat.p90);  // against the total's own P90
+    // D-135: the total row carries its lists, so its counts open them like a cluster's
+    return { footer: true, name, hotos: rs.flatMap((r) => r.hotos), nH: s("nH"), ...installsBy(sub2), p50: tat.p50, p75: tat.p75, p90: tat.p90,
+      pend: pendAll, nP: s("nP"), crossed, nC: tat.p90 == null ? null : crossed.length, stuck: rs.flatMap((r) => r.stuck), nS: s("nS"), old: rs.flatMap((r) => r.old), nO: s("nO") };
   };
   const sumParts = (t) => [el("span", {}, ["HOTOs ", el("b", { text: fmtInt(t.nH) })]), el("span", {}, ["Installs ", el("b", { text: fmtInt(t.nI) })]),
-    el("span", {}, ["P50 ", el("b", { text: dCell(t.p50) })]), el("span", {}, ["Stuck ", el("b", { text: fmtInt(t.nS) })])];
+    el("span", {}, ["P50 ", el("b", { text: dCell(t.p50) })]), el("span", {}, ["Stuck at stage ", el("b", { text: fmtInt(t.nS) })])];
   const allT = totalOf(cRows, "All clusters");
   const shareOf = (n) => (allT.nI ? `${Math.round((100 * n) / allT.nI)}%` : "–");
-  main.append(block(1, "HOTO → installation by cluster", `${ctx.curText} · ${ctx.curRange} · installs this month split by the month of their HOTO · TAT of projects installed this month · pipeline live (active) · cohort conversion (M0 / M1 / M2+ of each HOTO month) is on # of HOTOs · click a count for its projects`,
-    el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nH)} HOTOs · ${fmtInt(allT.nI)} installs: ${fmtInt(allT.nM0)} from M0 HOTOs (${shareOf(allT.nM0)}), ${fmtInt(allT.nM1)} from M1 (${shareOf(allT.nM1)}), ${fmtInt(allT.nM2)} from M2+ (${shareOf(allT.nM2)}) · HOTO → install P50 ${dCell(allT.p50)} · ${fmtInt(allT.nP)} not installed, ${fmtInt(allT.nS)} stuck (${R})` }),
+  main.append(block(1, "HOTO → installation by cluster", `${ctx.curText} · ${ctx.curRange} · installs this month split by the month of their HOTO · TAT of projects installed this month · pipeline live (active) · cohort conversion (M0 / M1 / M2+ of each HOTO month) is on # of HOTOs · click a count for its projects${bf.note}`,
+    bf.node,
+    el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nH)} HOTOs · ${fmtInt(allT.nI)} installs: ${fmtInt(allT.nM0)} from M0 HOTOs (${shareOf(allT.nM0)}), ${fmtInt(allT.nM1)} from M1 (${shareOf(allT.nM1)}), ${fmtInt(allT.nM2)} from M2+ (${shareOf(allT.nM2)}) · HOTO → install P50 ${dCell(allT.p50)} · ${fmtInt(allT.nP)} not installed: ${allT.nC == null ? "" : `${fmtInt(allT.nC)} crossed P90 (${dCell(allT.p90)}), `}${fmtInt(allT.nS)} stuck at stage, ${fmtInt(allT.nO)} over 90 days` }),
+    el("div", { class: "explain" }, [el("b", { text: "Three ways to read the pipeline. " }),
+      `Crossed P90 = not installed and older than the cluster's own HOTO → install P90 (the P90 column). `,
+      `Stuck at stage = still waiting for a stage, and ${ruleTxt}${lim.length ? ` (limits ${Math.round(Math.min(...lim.map(([, v]) => v)))}–${Math.round(limMax)} days from HOTO by stage; hover the header for each)` : ""}, so a project can be stuck long before it crosses P90. `,
+      `> 90 days = HOTO more than 90 days ago.`,
+      sancLim != null && allT.p90 != null ? ` Example: ${Math.round(sancLim) + 2} days after HOTO and still waiting for the sanction letter (limit ${Math.round(sancLim)} d) is stuck at stage, but has not crossed a ${Math.round(allT.p90)}-day P90.` : ""]),
     tierTable({ rows: cRows, cols, totalOf, sumParts, tier: state.tier, onTier: (v) => setState({ tier: v }), sortKey: "nH", sortDir: -1 })));
 
-  // ---------------- 2 · trend: conversion or TAT
-  // D-125: the graph's own cluster picker (this graph only, inside the top-bar filters)
-  const cp = chartClusters(state, setState, "p1", rows.map(cl));
-  const gRows = rows.filter((x) => cp.keep(cl(x))), gP2 = p2r.filter((x) => cp.keep(cl2(x)));
-  const trend = state.p1Trend === "tat" ? "tat" : "conv";
-  const grain = ["mom", "wow", "dod"].includes(state.p1Grain) ? state.p1Grain : "mom";
-  let chart, note;
-  if (trend === "conv") {
-    const months = monthsBetween(monthBounds(shiftMonth(ctx.key, -6))[0], Math.min(monthBounds(ctx.key)[1], last));
-    const range = (k) => { const [a, b] = monthBounds(k); return [a, Math.min(b, last)]; };
-    const series = [0, 1, 2].map((k) => months.map((m) => { const v = conv(gRows, range(m), k); return v.base >= 30 && v.pct != null ? Math.round(v.pct * 10) / 10 : null; }));
-    chart = lineChart(months.map((m) => monthLabel(m) + (monthBounds(m)[1] > last ? " (MTD)" : "")), [
-      { label: "M0", data: series[0], color: "--series-1" }, { label: "M1", data: series[1], color: "--series-2" }, { label: "M2", data: series[2], color: "--series-3" }], { yFormat: (v) => `${v}%`, height: 290 });
-    note = "M0 = HOTOs of the month installed in the same month · M1 = last month's HOTOs installed in this month · M2 = two months back · this month to date";
-  } else {
-    const labels = [], p50 = [], p90 = [];
-    const push2 = (lbl, r) => { const t = M.hotoToInstall(data, gP2, r); labels.push(lbl); p50.push(t.count >= 20 ? t.p50 : null); p90.push(t.count >= 20 ? t.p90 : null); };
-    if (grain === "dod") for (let d = last - (daySpanOf(state) - 1); d <= last; d++) push2(fmtDay(d).slice(0, 6), [d, d]);
-    else if (grain === "wow") for (let w = 11; w >= 0; w--) { const b = last - 7 * w, a = b - 6; push2(`${fmtDay(a).slice(0, 6)}–${fmtDay(b).slice(0, 6)}`, [a, b]); }
-    else for (const k of monthsBetween(data.meta.windows.YTD[0], last)) { const [a, b] = monthBounds(k); push2(monthLabel(k) + (b > last ? " (MTD)" : ""), [a, Math.min(b, last)]); }
-    chart = lineChart(labels, [{ label: "P50", data: p50, color: "--series-1" }, { label: "P90", data: p90, color: "--series-2" }], { yFormat: (v) => `${v} d`, height: 290 });
-    note = "Projects installed in each period: days from HOTO to installation (periods with fewer than 20 installs left blank)";
-  }
-  main.append(block(2, "Conversion and speed over time", note + cp.note,
+  // ---------------- 2 · trend: HOTO -> install TAT (D-134: TAT only, by month or week; follows the filter row of table 1)
+  const grain = state.p1Grain === "wow" ? "wow" : "mom";
+  const tLabels = [], tP50 = [], tP90 = [];
+  const tatPoint = (lbl, r) => { const t = M.hotoToInstall(data, p2r1, r); tLabels.push(lbl); tP50.push(t.count >= 20 ? t.p50 : null); tP90.push(t.count >= 20 ? t.p90 : null); };
+  if (grain === "wow") for (let w = 11; w >= 0; w--) { const b = last - 7 * w, a = b - 6; tatPoint(`${fmtDay(a).slice(0, 6)}–${fmtDay(b).slice(0, 6)}`, [a, b]); }
+  else for (const k of monthsBetween(data.meta.windows.YTD[0], last)) { const [a, b] = monthBounds(k); tatPoint(monthLabel(k) + (b > last ? " (MTD)" : ""), [a, Math.min(b, last)]); }
+  const tatChart = lineChart(tLabels, [{ label: "P50", data: tP50, color: "--series-1" }, { label: "P90", data: tP90, color: "--series-2" }], { yFormat: (v) => `${v} d`, height: 290 });
+  main.append(block(2, "HOTO → install TAT over time", `Projects installed in each ${grain === "wow" ? "week (last 12)" : "month (this FY)"}: days from HOTO to installation, P50 and P90 · periods with fewer than 20 installs left blank · follows the filters above table 1${bf.note}`,
     box([el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start", gap: "10px" } }, [
-      segmented([["conv", "Conversion (M0 / M1 / M2)"], ["tat", "HOTO → install TAT"]], trend, (v) => setState({ p1Trend: v }), "Trend"),
-      trend === "tat" ? segmented([["mom", "Month"], ["wow", "Week"], ["dod", "Day"]], grain, (v) => setState({ p1Grain: v }), "Grain") : null,
-      trend === "tat" && grain === "dod" ? daySpanSwitch(state, setState) : null, cp.node]), chart])));
+      segmented([["mom", "Month"], ["wow", "Week"]], grain, (v) => setState({ p1Grain: v }), "Grain")]), tatChart])));
 
-  // ---------------- 3–7 · the Control Tower's "This month" views (D-133), all from the HOTO facts (one row per HOTO, with its install day):
+  // ---------------- 3–5 · the Control Tower's "This month" views (D-133), all from the HOTO facts (one row per HOTO, with its install day):
   // installs in each of the last 5 months split by the month of their HOTO (vintage M0–M5+), each against its own HOTO cohort.
   // MTD = every month cut at the same day of month (the last complete day), the M0 cohort too; M1+ cohorts are full months.
   const VINT = ["M0", "M1", "M2", "M3", "M4", "M5+"], VCOL = ["--series-1", "--series-2", "--series-3", "--text-2", "--muted", "--muted"];  // M5+ = paler M4 (light: true)
@@ -169,6 +178,26 @@ export function render(main, { data, state, setState, ctx }) {
       return { key: k, installs: n.reduce((a, b) => a + b, 0), n, base, hit: hit[j], minM, pct: n.map((c, v) => (base[v] ? (100 * c) / base[v] : null)) };
     });
   };
+  // D-135: cumulative conversion of one HOTO month at the cut day of each of the 5 months. Row month R: M0+M1 = R−1's HOTOs installed in
+  // R−1 or in days 1–N of R; M0+M1+M2 = R−2's HOTOs installed in R−2, R−1 or days 1–N of R; base = that HOTO month (whole month).
+  const cumul = (rs) => {
+    const first = kIdx(vMonths[0]);
+    const out = vMonths.map((k) => ({ key: k, c: [null, { base: 0, hit: [] }, { base: 0, hit: [] }] }));
+    for (const x of rs) {
+      const h = x[ci.hoto_day]; if (h == null || h > last) continue;
+      const hm = mI(h), i = instDay(x), ok = i != null && i >= h && i <= last;
+      for (const kk of [1, 2]) {
+        const j = hm + kk - first; if (j < 0 || j > 4) continue;
+        const o = out[j].c[kk]; o.base += 1;
+        if (ok) { const im = mI(i); if (im < hm + kk || (im === hm + kk && domOf(i) <= cutN)) o.hit.push(x); }
+      }
+    }
+    for (const o of out) for (const kk of [1, 2]) { const c = o.c[kk]; c.n = c.hit.length; c.pct = c.base ? (100 * c.n) / c.base : null; }
+    return out;
+  };
+  const CUM = [null, "M0+M1", "M0+M1+M2"], pf1 = (p) => (p == null ? "–" : `${p.toFixed(1)}%`);  // one decimal always
+  const cumTxt = (key, kk) => { const c0 = shiftMonth(key, -kk), mids = Array.from({ length: kk }, (_, t) => monthLabel(shiftMonth(c0, t)));
+    return `${monthLabel(c0)} HOTOs installed in ${mids.join(", ")} or on days 1–${cutN} of ${monthLabel(key)}`; };
   const vTip = (r, v) => `${VINT[v]}: ${pf(r.pct[v])} (${fmtInt(r.n[v])} of ${fmtInt(r.base[v])} HOTOs${v === 5 && r.minM !== Infinity ? `, ${monthLabel(kOf(r.minM))} – ${monthLabel(kOf(kIdx(r.key) - 5))}` : ""})`;
   const vintageChart = (res, scope) => {
     const chart = barChart(res.map((r) => `${monthLabel(r.key)} (${fmtInt(r.installs)})`),
@@ -188,7 +217,7 @@ export function render(main, { data, state, setState, ctx }) {
     ? `MTD vs MTD: every month is cut at day ${cutN} on both sides (installs and the M0 HOTOs), so the months compare like for like; M1+ cohorts are full months · ${m5Txt(res)}`
     : `Entire month: installs in the whole month (${monthLabel(ctx.key)} up to ${fmtDay(Math.min(monthBounds(ctx.key)[1], last))}); the M0 cohort is the whole month's HOTOs · ${m5Txt(res)}`);
 
-  // 3 · installation vintage mix (payment mode + view only). Blocks 3–10 draw their chart / table just after the top of the page shows.
+  // 3 · installation vintage mix (payment mode + view only). Blocks 3–9 draw their chart / table just after the top of the page shows.
   const vPay = PAY.some(([p]) => p === state.vinPay) ? state.vinPay : "all", vView = state.vinView === "full" ? "full" : "mtd";
   main.append(block(3, "Installation vintage mix (M0–M5+)", `Data through day ${cutN} of ${monthLabel(ctx.key)} · each bar = installs in the month from one HOTO month ÷ that month's HOTOs, so the bars of a month don't add to 100% · brackets = installs in the month · click a bar for its projects`,
     deferred("p1vin3", () => {
@@ -202,20 +231,20 @@ export function render(main, { data, state, setState, ctx }) {
   const bfV = blockFilters(state, setState, "p1Vintage", f, rows, { title: "Filters" });
   const vDis = ["yes", "no"].includes(state.vinDiscom) ? state.vinDiscom : "all", vView4 = state.vinView4 === "full" ? "full" : "mtd";
   const DIS_TXT = { all: "all", yes: "needs NC / PC / LC", no: "none" };
-  const rows4a = bfV.note ? rows.filter(bfV.keep) : rows;  // before the DISCOM pick (block 7 splits by it)
+  const rows4a = bfV.note ? rows.filter(bfV.keep) : rows;  // before the DISCOM pick
   const rows4 = vDis === "all" ? rows4a : rows4a.filter((x) => discomOf(x) === vDis);
   const scope4 = `${bfV.note}${vDis === "all" ? "" : ` · DISCOM work: ${DIS_TXT[vDis]}`}`;
-  main.append(block(4, "Same view, filterable", `By state, cluster, payment mode and DISCOM work (LC / NC / PC on the project) · blocks 5–7 follow these filters${scope4}`,
+  const mtdTxt = `days 1–${cutN}`;
+  main.append(block(4, "Same view, filterable", `By state, cluster, payment mode and DISCOM work (LC / NC / PC on the project): the vintage mix, then the HOTOs behind it · blocks 5 and 6 follow these filters too${scope4}`,
     box([bfV.node, deferred("p1vin4", () => {
       const res4 = vintage(rows4, vView4 === "mtd"), r4 = res4[4], vt4 = vintageChart(res4, scope4);
       return el("div", {}, [actions([segmented([["all", "All"], ["yes", "Needs NC / PC / LC"], ["no", "No DISCOM work"]], vDis, (v) => setState({ vinDiscom: v }), "DISCOM work"), viewSeg(vView4, "vinView4"), vt4.button]),
         vt4.node,
         el("div", { class: "count", style: { margin: "8px 0 0" }, text: `${bfV.note ? bfV.note.replace(/^ · /, "") : "All states, all clusters, all payment modes"} · DISCOM work: ${DIS_TXT[vDis]} · latest month M0 cohort: ${fmtInt(r4.base[0])} HOTOs, ${fmtInt(r4.n[0])} installed` })]);
-    })])));
-
-  // 5 · HOTOs per month (the cohorts): MTD (days 1..cutN) next to the full month, by payment mode
-  const mtdTxt = `days 1–${cutN}`;
-  main.append(block(5, "HOTOs per month: MTD and full month", `The cohorts behind the rates above, same filters as block 4 · left bar (solid) = ${mtdTxt} (MTD, the base of a month's M0), right bar (paler) = the full month (the base of M1+ in later months) · hover a segment for the count, click for the HOTOs`,
+    })]),
+    // D-134: the HOTOs per month sit in the same block, under the same filters (was block 5)
+    el("div", { class: "card" }, [el("div", { class: "card-head" }, [el("div", {}, [el("h3", { text: "HOTOs per month: MTD and full month" }),
+      el("div", { class: "card-sub", text: `The cohorts behind the rates above, same filters · left bar (solid) = ${mtdTxt} (MTD, the base of a month's M0), right bar (paler) = the full month (the base of M1+ in later months) · hover a segment for the count, click for the HOTOs` })])]),
     deferred("p1vin5", () => {
       const first5 = kIdx(vMonths[0]);
       const hm5 = vMonths.map((k) => ({ key: k, mtd: Object.fromEntries(PAY.map(([p]) => [p, []])), full: Object.fromEntries(PAY.map(([p]) => [p, []])), other: 0 }));
@@ -236,11 +265,12 @@ export function render(main, { data, state, setState, ctx }) {
         { key: "fl", label: "Full month", num: true, fmt: fmtInt }, ...PAY.map(([p, t]) => ({ key: `f_${p}`, label: `${t} `, num: true, fmt: fmtInt }))];
       const hRows = hm5.map((o) => { const r = { month: monthLabel(o.key), m: sumOf(o, "mtd"), fl: sumOf(o, "full") }; for (const [p] of PAY) { r[`m_${p}`] = o.mtd[p].length; r[`f_${p}`] = o.full[p].length; } return r; }).reverse();
       const ht = withTable(hotoChart, hCols, hRows);
-      return box([actions([ht.button]), ht.node]);
-    })));
+      return el("div", {}, [actions([ht.button]), ht.node]);
+    })])));
 
-  // 6 · M0 / M1 / M2 MTD conversion by state or cluster: this month vs last month (the Control Tower's "lagging metrics")
+  // 5 · M0 / M1 / M2 MTD conversion by state or cluster: this month vs last month (the Control Tower's "lagging metrics")
   const lagBy = state.vinLagBy === "cluster" ? "cluster" : "region", lagWord = lagBy === "cluster" ? "Cluster" : "State";
+  const lagView = state.vinLagView === "cum" ? "cum" : "single";  // D-135: M0 / M1 / M2, or M0+M1 / M0+M1+M2 (cumulative)
   const lagKey = (x) => label(f, lagBy, x[ci[lagBy]]);
   const lagRow = (name, rs) => {
     const r = vintage(rs, true), cur = r[4], prev = r[3], o = { name, cur, prev };
@@ -250,6 +280,17 @@ export function render(main, { data, state, setState, ctx }) {
     }
     return o;
   };
+  const lagRowCum = (name, rs) => {  // D-135
+    const r = cumul(rs), cur = r[4], prev = r[3], o = { name, cur, prev };
+    for (const kk of [1, 2]) {
+      const a = cur.c[kk], b = prev.c[kk];
+      o[`c${kk}`] = a.base >= 5 ? a.pct : null; o[`p${kk}`] = b.base >= 5 ? b.pct : null;
+      o[`d${kk}`] = o[`c${kk}`] != null && o[`p${kk}`] != null ? o[`c${kk}`] - o[`p${kk}`] : null;
+    }
+    return o;
+  };
+  const cumPct = (kk, which) => (p, o) => { const c = o[which].c[kk];
+    return p == null ? el("span", { class: "count", text: c.base ? `n ${c.base}` : "–" }) : el("span", { "data-tip": `${cumTxt(o[which].key, kk)}: ${fmtInt(c.n)} of ${fmtInt(c.base)}` }, pf1(p)); };
   const lagPct = (v, which) => (p, o) => { const r = o[which]; return p == null ? el("span", { class: "count", text: r.base[v] ? `n ${r.base[v]}` : "–" }) : el("span", { "data-tip": vTip(r, v) }, pf(p)); };
   const lagD = (d) => (d == null ? "–" : Math.abs(d) < 0.05 ? el("span", { class: "count", text: "0.0 pp" }) : el("span", { class: `delta ${d > 0 ? "good" : "bad"}`, text: `${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(1)} pp` }));
   const mThis = monthLabel(vMonths[4]), mPrev = monthLabel(vMonths[3]);
@@ -257,43 +298,52 @@ export function render(main, { data, state, setState, ctx }) {
     { key: `c${v}`, label: `M${v} ${mThis}`, num: true, tip: `M${v} MTD: ${["this month's HOTOs installed in", "last month's HOTOs installed in", "HOTOs of two months back installed in"][v]} days 1–${cutN} of ${mThis}`, fmt: lagPct(v, "cur") },
     { key: `p${v}`, label: `M${v} ${mPrev}`, num: true, tip: `The same, one month earlier (days 1–${cutN} of ${mPrev})`, fmt: lagPct(v, "prev") },
     { key: `d${v}`, label: `M${v} Δ`, num: true, tip: "Change in points, this month vs last month", fmt: lagD }])];
-  main.append(block(6, `M0 / M1 / M2 MTD conversion by ${lagWord.toLowerCase()}`, `${mThis} vs ${mPrev}, both through day ${cutN} · M0 = HOTOs of the month installed in the same days; M1 = last month's HOTOs installed in days 1–${cutN}; M2 = two months back · cohorts under 5 HOTOs show their size (n) · same filters as block 4${scope4}`,
-    box([actions([segmented([["region", "By state"], ["cluster", "By cluster"]], lagBy, (v) => setState({ vinLagBy: v }), "Rows")]),
+  const cumCols = [{ key: "name", label: lagWord }, ...[1, 2].flatMap((kk) => [
+    { key: `c${kk}`, label: `${CUM[kk]} ${mThis}`, num: true, tip: `${CUM[kk]} MTD: ${cumTxt(vMonths[4], kk)}, ÷ all ${monthLabel(shiftMonth(vMonths[4], -kk))} HOTOs`, fmt: cumPct(kk, "cur") },
+    { key: `p${kk}`, label: `${CUM[kk]} ${mPrev}`, num: true, tip: `The same, one month earlier: ${cumTxt(vMonths[3], kk)}`, fmt: cumPct(kk, "prev") },
+    { key: `d${kk}`, label: `${CUM[kk]} Δ`, num: true, tip: "Change in points, this month vs last month", fmt: lagD }])];
+  const lagTitle = lagView === "cum" ? `M0+M1 and M0+M1+M2 MTD conversion by ${lagWord.toLowerCase()}` : `M0 / M1 / M2 MTD conversion by ${lagWord.toLowerCase()}`;
+  const lagSub = lagView === "cum"
+    ? `${mThis} vs ${mPrev}, both through day ${cutN} · M0+M1 = last month's HOTOs installed in their own month or in days 1–${cutN} ÷ those HOTOs; M0+M1+M2 = the HOTOs of two months back installed by day ${cutN} ÷ those HOTOs`
+    : `${mThis} vs ${mPrev}, both through day ${cutN} · M0 = HOTOs of the month installed in the same days; M1 = last month's HOTOs installed in days 1–${cutN}; M2 = two months back`;
+  main.append(block(5, lagTitle, `${lagSub} · cohorts under 5 HOTOs show their size (n) · same filters as block 4${scope4}`,
+    box([actions([segmented([["region", "By state"], ["cluster", "By cluster"]], lagBy, (v) => setState({ vinLagBy: v }), "Rows"),
+      segmented([["single", "M0 / M1 / M2"], ["cum", "M0+M1 / M0+M1+M2"]], lagView, (v) => setState({ vinLagView: v }), "View")]),
       deferred("p1lag", () => {
         const lagNames = [...new Set(rows4.map(lagKey))].filter((k) => !SKIP.has(k)).sort((a, b) => a.localeCompare(b));
-        const lagRows = lagNames.map((n) => lagRow(n, M.groupBy(rows4, lagKey)(n)));
-        const lagTot = { ...lagRow(lagBy === "cluster" ? "All clusters" : "All states", rows4), footer: true };
-        return dataTable(lagCols, lagRows, { sortKey: "name", sortDir: 1, maxHeight: 520, footer: lagTot });
+        const rowFn = lagView === "cum" ? lagRowCum : lagRow;
+        const lagRows = lagNames.map((n) => rowFn(n, M.groupBy(rows4, lagKey)(n)));
+        const lagTot = { ...rowFn(lagBy === "cluster" ? "All clusters" : "All states", rows4), footer: true };
+        return dataTable(lagView === "cum" ? cumCols : lagCols, lagRows, { sortKey: "name", sortDir: 1, maxHeight: 520, footer: lagTot });
       })])));
 
-  // 7 · DISCOM work impact on M0 / M1 (block 4's filters and view, without its DISCOM pick)
-  const dPct = (v, which) => (p, o) => (p == null ? "–" : el("span", { "data-tip": vTip(o[which], v) }, pf(p)));
-  const dGap = (g) => (g == null ? "–" : el("span", { class: `pill ${g >= 5 ? "bad" : g >= 2 ? "warn" : "flat"}`, "data-tip": "No-DISCOM-work rate minus the DISCOM-work rate: positive = projects that need DISCOM work install slower" }, `${g > 0 ? "+" : g < 0 ? "−" : ""}${Math.abs(g).toFixed(1)} pp`));
-  main.append(block(7, "DISCOM work impact on early conversion (M0 / M1)", `Projects that need LC / NC / PC work vs those that don't, same install month · ${vView4 === "mtd" ? `MTD (days 1–${cutN})` : "entire months"} · follows block 4's filters and view${bfV.note} (not its DISCOM pick) · gap of 5 pp or more in red, 2–5 pp in amber`,
-    deferred("p1discom", () => {
-      const resNo = vintage(rows4a.filter((x) => discomOf(x) === "no"), vView4 === "mtd"), resYes = vintage(rows4a.filter((x) => discomOf(x) === "yes"), vView4 === "mtd");
-      const dRows = vMonths.map((k, j) => { const o = { month: monthLabel(k), rn: resNo[j], ry: resYes[j] };
-        for (const v of [0, 1]) { o[`n${v}`] = resNo[j].pct[v]; o[`y${v}`] = resYes[j].pct[v]; o[`g${v}`] = o[`n${v}`] != null && o[`y${v}`] != null ? o[`n${v}`] - o[`y${v}`] : null; }
-        return o; }).reverse();
-      const m1Gaps = dRows.filter((o) => o.g1 != null), slower = m1Gaps.filter((o) => o.g1 > 0), widest = m1Gaps.reduce((bb, o) => (!bb || o.g1 > bb.g1 ? o : bb), null);
-      const patTxt = m1Gaps.length ? `Projects that need DISCOM work installed slower at M1 in ${slower.length} of ${m1Gaps.length} months${widest && widest.g1 > 0 ? `; widest gap ${widest.month}: ${pf(widest.n1)} without DISCOM work vs ${pf(widest.y1)} with it` : ""}.` : "";
-      return box([dataTable([{ key: "month", label: "Install month" },
-        { key: "n0", label: "M0 · no DISCOM work", num: true, fmt: dPct(0, "rn") }, { key: "y0", label: "M0 · DISCOM work", num: true, fmt: dPct(0, "ry") }, { key: "g0", label: "M0 gap", num: true, fmt: dGap },
-        { key: "n1", label: "M1 · no DISCOM work", num: true, fmt: dPct(1, "rn") }, { key: "y1", label: "M1 · DISCOM work", num: true, fmt: dPct(1, "ry") }, { key: "g1", label: "M1 gap", num: true, fmt: dGap }],
-        dRows, { noSort: true }),
-        patTxt ? el("div", { class: "count", style: { margin: "8px 0 0" }, text: patTxt }) : null]);
-    })));
+  // ---------------- 6 · M0+M1 and M0+M1+M2 MTD of the last 5 months (D-135), every month cut at the same day; follows block 4's filters
+  main.append(block(6, "M0+M1 and M0+M1+M2 MTD: last 5 months", `Every month cut at day ${cutN} · M0+M1 MTD = (last month's HOTOs installed in that month + in days 1–${cutN} of this month) ÷ last month's HOTOs · M0+M1+M2 MTD = (the HOTOs of two months back installed in that month, the next month and days 1–${cutN} of this month) ÷ those HOTOs · click a rate for the installed projects · same filters as block 4${scope4}`,
+    box([deferred("p1cum", () => {
+      const res = cumul(rows4);
+      const cCell = (kk) => (p, o) => {
+        const c = o.r.c[kk]; if (!c.base) return "–";
+        const tip = `${cumTxt(o.r.key, kk)}: ${fmtInt(c.n)} of ${fmtInt(c.base)} HOTOs`;
+        return el("span", { class: "split-cell", "data-tip": tip }, [c.n ? el("button", { type: "button", class: "link-btn", text: pf1(p), onclick: (e) => { e.stopPropagation(); openHotos(`${cumTxt(o.r.key, kk)}${scope4}`, c.hit); } }) : pf1(p),
+          el("small", { text: `${fmtInt(c.n)} / ${fmtInt(c.base)}` })]);
+      };
+      const cumT = [{ key: "month", label: "Month" },
+        { key: "k1", label: "M0+M1 MTD", num: true, tip: `Last month's HOTOs installed in that month or in days 1–${cutN} of this one ÷ last month's HOTOs`, fmt: cCell(1) },
+        { key: "k2", label: "M0+M1+M2 MTD", num: true, tip: `The HOTOs of two months back installed in that month, the next one or days 1–${cutN} of this one ÷ those HOTOs`, fmt: cCell(2) }];
+      const rowsT = res.map((r) => ({ month: monthLabel(r.key), k1: r.c[1].pct, k2: r.c[2].pct, r })).reverse();
+      return dataTable(cumT, rowsT, { maxHeight: 360 });
+    })])));
 
-  // ---------------- 8 · HOTO-day skew (last 3 full months of HOTOs)
+  // ---------------- 7 · when in the month HOTOs land (last 3 full months of HOTOs): volume, share, same-month conversion (D-134)
   const skewMonths = [shiftMonth(ctx.key, -3), shiftMonth(ctx.key, -2), shiftMonth(ctx.key, -1)];
-  main.append(block(8, "When in the month HOTOs land", `HOTOs of ${monthLabel(skewMonths[0])} – ${monthLabel(skewMonths[2])} · share installed in the same month, by HOTO day · a HOTO after the 27th almost never makes M0 · clusters with 30+ HOTOs`,
+  main.append(block(7, "When in the month HOTOs land", `HOTOs of ${monthLabel(skewMonths[0])} – ${monthLabel(skewMonths[2])} · for each part of the month: HOTOs that landed (small = share of the cluster's HOTOs) and the share of them installed in the same month (M0) · a HOTO after the 27th almost never makes M0 · clusters with 30+ HOTOs · click a count for the HOTOs, a rate for the ones not installed`,
     deferred("p1skew", () => {
     const skFrom = monthBounds(skewMonths[0])[0], skTo = monthBounds(skewMonths[2])[1];
     const dom = dayDOM;
     const skewCells = (rs) => SKEW.map(([a, b]) => {
       const xs = rs.filter((x) => { const h = x[ci.hoto_day]; if (h == null || h < skFrom || h > skTo) return false; const dd = dom(h); return dd >= a && dd <= b; });
       const hit = xs.filter((x) => { const i = instDay(x); return i != null && monthKey(i) === monthKey(x[ci.hoto_day]); });
-      const hs = new Set(hit); return { n: xs.length, hit: hit.length, p: xs.length ? (100 * hit.length) / xs.length : null, miss: xs.filter((x) => !hs.has(x)) };
+      const hs = new Set(hit); return { xs, n: xs.length, hit: hit.length, p: xs.length ? (100 * hit.length) / xs.length : null, miss: xs.filter((x) => !hs.has(x)) };
     });
     const lateShare = (rs) => { const xs = rs.filter((x) => inR(x[ci.hoto_day], [skFrom, skTo])); return xs.length ? (100 * xs.filter((x) => dom(x[ci.hoto_day]) >= 22).length) / xs.length : null; };
     const lateNow = (rs) => {  // only once day 22 has passed, else every month reads 0%
@@ -304,14 +354,20 @@ export function render(main, { data, state, setState, ctx }) {
     const skCell = (i) => (v, r) => { const c = r.cells[i]; if (!c.n || c.n < 10) return el("span", { class: "count", text: "·" });
       return el("span", { class: `pill ${convTone(c.p)}`, "data-tip": `${r.name} · HOTO on ${SKEW[i][2].replace("Days ", "days ")}: ${c.hit} of ${c.n} installed in the same month\nClick for the ${c.n - c.hit} that weren't`, role: r.footer ? null : "button",
         onclick: r.footer ? null : (e) => { e.stopPropagation(); openHotos(`${r.name} · HOTO ${SKEW[i][2]} · not installed in the same month`, c.miss); } }, pctTxt(c.p)); };
-    skRows.forEach((r) => SKEW.forEach((_, i) => { r[`s${i}`] = r.cells[i].p; })); SKEW.forEach((_, i) => { skTot[`s${i}`] = skTot.cells[i].p; });
+    const skVol = (i) => (v, r) => { const c = r.cells[i]; if (!c.n) return el("span", { class: "count", text: "·" });
+      return el("span", { class: "split-cell", "data-tip": `${r.name} · HOTO on ${SKEW[i][2].replace("Days ", "days ")}: ${fmtInt(c.n)} of ${fmtInt(r.n)} HOTOs (${pctTxt(r.n ? (100 * c.n) / r.n : null)})` }, [
+        r.footer ? fmtInt(c.n) : btn(c.n, () => openHotos(`${r.name} · HOTO ${SKEW[i][2]}`, c.xs)), el("small", { text: pctTxt(r.n ? (100 * c.n) / r.n : null) })]); };
+    const skAll = [skTot, ...skRows];
+    skAll.forEach((r) => SKEW.forEach((_, i) => { r[`s${i}`] = r.cells[i].p; r[`h${i}`] = r.cells[i].n; }));
       return box(dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "HOTOs", num: true, fmt: fmtInt },
-      ...SKEW.map(([, , lbl], i) => ({ key: `s${i}`, label: lbl, num: true, fmt: skCell(i) })),
+      ...SKEW.flatMap(([, , lbl], i) => { const d = lbl.replace("Days ", ""); return [
+        { key: `h${i}`, label: `${d} · HOTOs`, num: true, tip: `HOTOs that landed on days ${d} of their month; small = share of the cluster's HOTOs`, fmt: skVol(i) },
+        { key: `s${i}`, label: `${d} · same month`, num: true, tip: `Share of those HOTOs installed in the same month (M0); click for the ones that weren't`, fmt: skCell(i) }]; }),
       { key: "late", label: "HOTOs after the 22nd", num: true, tip: "Share of the cluster's HOTOs that land on day 22 or later (same 3 months)", fmt: (v) => pctTxt(v) },
       { key: "lateNow", label: `…this month`, num: true, tip: `Same share for ${ctx.curText} so far (shown once day 22 has passed)`, fmt: (v) => pctTxt(v) }], skRows, { sortKey: "late", sortDir: -1, maxHeight: 520, footer: skTot }));
     })));
 
-  // ---------------- 9 · cluster x lane TAT with the network's best (HOTOs of the last 6 full months, installed)
+  // ---------------- 8 · cluster x lane TAT with the network's best (HOTOs of the last 6 full months, installed)
   const lanes = (data.meta.lanes || []).slice();
   const from6 = ctx.cols.at(0).range[0], to6 = ctx.cols.at(-1).range[1];
   const tatOf = (x) => { const h = x[ci.hoto_day], i = instDay(x); return h != null && h >= from6 && h <= to6 && i != null && i >= h ? i - h : null; };
@@ -319,7 +375,7 @@ export function render(main, { data, state, setState, ctx }) {
   const dist = (xs) => { const t = xs.map(tatOf).filter((v) => v != null); return t.length ? { n: t.length, p10: percentile(t, 0.1), p50: percentile(t, 0.5), p90: percentile(t, 0.9) } : { n: 0 }; };
   // D-125: P10 / P50 / P90 switch (default P90); the network best follows it
   const Q = ["p10", "p50", "p90"].includes(state.p1LaneQ) ? state.p1LaneQ : "p90", QV = { p10: 0.1, p50: 0.5, p90: 0.9 }[Q], QL = Q.toUpperCase();
-  main.append(block(9, "HOTO → install by cluster and lane, against the best", `HOTOs of ${monthLabel(monthKey(from6))} – ${monthLabel(monthKey(to6))} that are installed · ${QL} days, small = days slower than the network's best cluster for that lane at the same percentile (green within 3, amber within 10) · cells with ${MIN_LANE_N}+ installs · hover for all three`,
+  main.append(block(8, "HOTO → install by cluster and lane, against the best", `HOTOs of ${monthLabel(monthKey(from6))} – ${monthLabel(monthKey(to6))} that are installed · ${QL} days, small = days slower than the network's best cluster for that lane at the same percentile (green within 3, amber within 10) · cells with ${MIN_LANE_N}+ installs · hover for all three`,
     el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["p10", "P10"], ["p50", "P50"], ["p90", "P90"]], Q, (v) => setState({ p1LaneQ: v }), "Percentile")]),
     deferred("p1lanes", () => {
     const best = {};  // network best per lane = the cluster with the lowest chosen percentile among cells with 40+ installs (all clusters, no filters)
@@ -344,14 +400,14 @@ export function render(main, { data, state, setState, ctx }) {
       lRows, { sortKey: "n", sortDir: -1, maxHeight: 560, footer: bestRow }));
     })));
 
-  // ---------------- 10 · cluster x stage (Pre-RTI / RTI / Post-RTI, or OMS status)
+  // ---------------- 9 · cluster x stage (Pre-RTI / RTI / Post-RTI, or OMS status)
   const holdOn = !!state.stageHold, view = state.p1StageView === "oms" ? "oms" : "ours";
   const pendSm = M.p1Pending(data, { ...state, hideCancelled: false }).filter((x) => { const s = label(f, "state", x[pci.state]); return s === "active" || (holdOn && s === "on-hold"); });
   const yard = M.stageP90s(data, ctx);
   const stageOf = (x) => label(f, "next_stage", x[pci.next_stage]);
   const late = push.isStuck;  // same rule as the Stuck counts
   const omsOf = (x) => { const v = label(f, "status", x[pci.status]); return v && v !== "—" ? v : "No status"; };
-  main.append(block(10, "Where HOTOs wait: cluster × stage", `${fmtInt(pendSm.length)} with HOTO done, not installed (${holdOn ? "active + on-hold" : "active"}) · live · late = past the stage's limit (${R})`,
+  main.append(block(9, "Where HOTOs wait: cluster × stage", `${fmtInt(pendSm.length)} with HOTO done, not installed (${holdOn ? "active + on-hold" : "active"}) · live · late = past the stage's limit (${R})`,
     el("div", { class: "card-actions", style: { marginBottom: "10px", justifyContent: "flex-start", gap: "10px" } }, [
       segmented([["ours", "Our stages"], ["oms", "OMS status"]], view, (v) => setState({ p1StageView: v }), "Stage view"),
       segmented([["active", "Active"], ["hold", "Active + on-hold"]], holdOn ? "hold" : "active", (v) => setState({ stageHold: v === "hold" }), "Projects")]),
@@ -359,14 +415,16 @@ export function render(main, { data, state, setState, ctx }) {
       stageOf: view === "oms" ? omsOf : stageOf, order: view === "oms" ? OMS_ORDER : stages.map((s) => s.name),
       colGroups: view === "oms" ? null : RTI_GROUPS, colLabel: (s) => s.replace(" (P1 collected / RFD)", "") })))));
 
-  // ---------------- 13 · not-installed list (shown below the month on month)
+  // ---------------- 12 · not-installed list (shown below the month on month)
   const pipe = M.p1Pending(data, state);
-  const listBlock = block(13, "Not installed: project list", `${fmtInt(pipe.length)} projects · live · oldest HOTO first${state.hideCancelled ? " · active only" : " · active, on-hold and seeking cancellation"}`,
+  const listBlock = block(12, "Not installed: project list", `${fmtInt(pipe.length)} projects · live · oldest HOTO first${state.hideCancelled ? " · active only" : " · active, on-hold and seeking cancellation"}`,
     box(projectList(lateCols, [...pipe].sort((a, b) => b[pci.days_since_hoto] - a[pci.days_since_hoto]).map(lateRow), { searchKeys: pendList.cols.filter((x) => !x.num).map((x) => x.key), sortKey: "days", sortDir: -1, filename: "hoto_to_install_pipeline.csv" })));
   main.append(listBlock);  // the month on month goes in above it (D-123)
 
-  // ---------------- 11 / 12 · people, month on month (inserted above the list, D-123)
+  // ---------------- 10 / 11 · people, month on month (inserted above the list, D-123)
   const convM = (k) => (rs, r) => conv(rs, r, k).pct, convB = (k) => (rs, r) => conv(rs, r, k).base, h2i = (q) => (rs, r) => M.hotoToInstall(data, rs, r)[q];
+  // D-135: cumulative M0+M1 / M0+M1+M2 in the month on month only (MTD table: by the same day of each month; full months: by month end)
+  const cumK = [0, 1, 2].map((k) => M.memoRange((rs, r) => M.mCumConversion(rs, r, k, (x) => x[ci.hoto_day], instDay))), cumM = (k) => (rs, r) => cumK[k](rs, r).pct, cumB = (k) => (rs, r) => cumK[k](rs, r).base;
   const metrics = [
   // D-126: live backlog for the people table (month on month leaves 'now' metrics out)
     { id: "pipe", label: "Not installed (now)", src: "pp", kind: "now", good: "down", value: (rs) => rs.length },
@@ -374,13 +432,15 @@ export function render(main, { data, state, setState, ctx }) {
     { id: "m0", label: "M0 conversion", src: "f", kind: "pct", good: "up", minBase: 30, value: convM(0), base: convB(0) },
     { id: "m1", label: "M1 conversion", src: "f", kind: "pct", good: "up", minBase: 30, value: convM(1), base: convB(1) },
     { id: "m2", label: "M2 conversion", src: "f", kind: "pct", good: "up", minBase: 30, value: convM(2), base: convB(2) },
+    { id: "m01", label: "M0+M1 conversion", src: "f", kind: "pct", good: "up", minBase: 30, rank: false, table: false, value: cumM(1), base: cumB(1) },
+    { id: "m012", label: "M0+M1+M2 conversion", src: "f", kind: "pct", good: "up", minBase: 30, rank: false, table: false, value: cumM(2), base: cumB(2) },
     { id: "h2i", label: "HOTO → install P50", src: "i", kind: "days", good: "down", value: h2i("p50"), base: (rs, r) => M.hotoToInstall(data, rs, r).count },
     { id: "h2i75", label: "HOTO → install P75", src: "i", kind: "days", good: "down", value: h2i("p75"), base: (rs, r) => M.hotoToInstall(data, rs, r).count },
     { id: "h2i90", label: "HOTO → install P90", src: "i", kind: "days", good: "down", value: h2i("p90"), base: (rs, r) => M.hotoToInstall(data, rs, r).count },
   ];
   const pSrc = { pp: { file: f, ci: pci, rows: pipe }, f: { file: f, ci, rows, list: hotoList }, i: { file: p2, ci: p2.ci, rows: p2r, list: p2FactList(p2) } };
-  main.insertBefore(block(11, "People: COM / SOH / ZOH / AD / AVP", `${ctx.curText} · ${ctx.curRange} · pick a level and a metric: leaderboard / laggerboard on that metric (counts on the change vs the same days last month, rates and TATs on their value; people with little volume left out), every metric in the table below · AD / AVP once the mapping is shared`,
+  main.insertBefore(block(10, "People: COM / SOH / ZOH / AD / AVP", `${ctx.curText} · ${ctx.curRange} · pick a level and a metric: leaderboard / laggerboard on that metric (counts on the change vs the same days last month, rates and TATs on their value; people with little volume left out), every metric in the table below · AD / AVP once the mapping is shared`,
     peopleBoard(metrics, ctx, pSrc, { state, setState, page: "p1" })), listBlock);  // D-126
-  main.insertBefore(block(12, "Month on month", "Month to date and full months · M0 / M1 / M2 = share of each HOTO month installed in the same, next and following month",
+  main.insertBefore(block(11, "Month on month", "Month to date and full months · M0 / M1 / M2 = share of each HOTO month installed in the same, next and following month · M0+M1 / M0+M1+M2 = share of last month's / two months back's HOTOs installed by the end of the month (MTD: by the same day)",
     momTables(metrics, ctx, pSrc, { state, setState })), listBlock);
 }

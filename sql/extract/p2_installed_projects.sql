@@ -8,13 +8,15 @@
 --             D-50 SOH / ZOH = project.soh / project.zoh (user ids -> names; ~99% filled vs 36% / 9% via cell roles)
 --             D-37 region = project.site_address_cluster_state (business region, e.g. 'MH West')
 --             D-38 lane inputs = payment lane (Q-1529 psu_tag rule) + LC / NC / PC flags
---             D-129 IC = project.installation_supervisor (user name); vendor = first installation vendor
+--             D-134 IC = the user who completed the latest done 039B (as the QHSE team's Q-5424 / QHSE sheet; replaced
+--                   project.installation_supervisor, D-49 / D-129); vendor = first installation vendor (D-129)
 -- Timestamps: returned in UTC (timestamptz); converted to IST once in Python.
 -- PII       : no customer name / phone / email / address selected.
 -- =============================================================================
-with inst as (
+with inst as (  -- the latest done 039B gives the install time (D-34) and its completer the IC (D-134); one pass, no window
   select "parameters_projectId" as project_id,
-         max(to_timestamp(nullif("timeCompleted", '-1')::numeric / 1000)) as installed_at
+         max(to_timestamp(nullif("timeCompleted", '-1')::numeric / 1000)) as installed_at,
+         (array_agg(nullif(trim("completedBy_userId"), '') order by nullif("timeCompleted", '-1')::numeric desc nulls last))[1] as done_by
   from usertasks
   where key = '039B' and status = 'done'
   group by "parameters_projectId"
@@ -55,7 +57,7 @@ select
   nullif(trim(trim(coalesce(us."firstName", '')) || ' ' || trim(coalesce(us."lastName", ''))), '') as soh,
   nullif(trim(trim(coalesce(uz."firstName", '')) || ' ' || trim(coalesce(uz."lastName", ''))), '') as zoh,
   cr.soh as cell_soh, cr.zoh as cell_zoh,
-  nullif(trim(coalesce(ic."firstName", '') || ' ' || coalesce(ic."lastName", '')), '') as ic_name,  -- D-129: installation supervisor
+  nullif(trim(coalesce(ic."firstName", '') || ' ' || coalesce(ic."lastName", '')), '') as ic_name,  -- D-134: completed 039B
   nullif(trim(v.vendor), '')                           as vendor,                                  -- D-129
   nullif(p.project_size_kw, '')                        as project_size_kw,
   case when p.finance_mode_payment_sched ilike '%Direct%' then 'DIRECT'
@@ -82,6 +84,6 @@ left join cell c on c._id = p.cell_id
 left join cell_roles cr on cr.cell_id = p.cell_id
 left join users us on us._id = nullif(p.soh, '')
 left join users uz on uz._id = nullif(p.zoh, '')
-left join users ic on ic._id = p.installation_supervisor
+left join users ic on ic._id = i.done_by
 left join vendors v on v.project_id = p._id and v.rn = 1
 where coalesce(p."isDelete", '0') = '0'

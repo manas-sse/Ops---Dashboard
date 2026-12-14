@@ -487,7 +487,7 @@ function scoreGroups(m, ctx, sources, dim) {
     // counts rank on change vs same days last month (a big city isn't "leading" just because it's big); rates on their value
     const score = m.kind === "count" ? (p ? (100 * (v - p)) / p : null) : v;
     if (score == null) continue;
-    out.push({ name, v, p, d, base, score });
+    out.push({ name, v, p, d, base, score, vol: m.volume ? m.volume(rows, ctx.cur) : null });
   }
   return out;
 }
@@ -498,7 +498,9 @@ function boardList(rows, m, tone) {
   rows.forEach((r, i) => box.append(el("div", { class: "board-row" }, [
     el("span", { class: "att-rank", text: String(i + 1) }),
     el("span", { class: "board-name", text: r.name, title: r.name }),
-    el("span", { class: "board-val", text: fmtKind(m.kind === "now" ? "count" : m.kind, r.v) }),
+    // D-134: a rate with a volume shows it next to the value, e.g. "18% · 12 of 66"
+    r.vol ? el("span", { class: "board-val", "data-tip": m.volLabel ? `${m.volLabel}: ${fmtInt(r.vol[0])} of ${fmtInt(r.vol[1])}` : null }, [fmtKind(m.kind, r.v), el("small", { class: "board-vol", text: ` · ${fmtInt(r.vol[0])} of ${fmtInt(r.vol[1])}` })])
+      : el("span", { class: "board-val", text: fmtKind(m.kind === "now" ? "count" : m.kind, r.v) }),
     r.d ? el("span", { class: `delta ${r.d.tone}`, text: `${r.d.arrow} ${r.d.text}` }) : el("span", { class: `board-tag ${tone}` }),
   ])));
   return box;
@@ -544,6 +546,7 @@ function rankTable(metrics, ctx, sources, dim, dimLabel, page) {
       else {
         const v = m.value(rows, ctx.cur), p = m.value(rows, ctx.prevSame);
         r[`v_${m.id}`] = v;
+        if (m.volume) { const vol = m.volume(rows, ctx.cur); r[`n_${m.id}`] = vol[0]; r[`b_${m.id}`] = vol[1]; }
         const d = delta(v, p, deltaKind(m.kind), m.good);
         r[`d_${m.id}`] = d ? (m.kind === "count" ? (p ? Math.round((1000 * (v - p)) / p) / 10 : null) : Math.round(10 * (v - p)) / 10) : null;
       }
@@ -552,14 +555,54 @@ function rankTable(metrics, ctx, sources, dim, dimLabel, page) {
   }
   const rows = [...byName.values()];
   const cols = [{ key: "name", label: dimLabel }];
+  // D-135: at SOH level, the cells their projects sit in (main cell + how many more), every cell on hover
+  const cells = dim === "soh" ? sohCells(metrics, ctx, sources) : null;
+  if (cells) {
+    for (const r of rows) { const c = cells.byName.get(r.name); r.cells = c ? c.text : "–"; r.cellTip = c ? c.tip : ""; r.cellAll = c ? c.all : ""; }
+    cols.push({ key: "cells", label: "Cells", tip: `Cells of the SOH's ${cells.what} since ${cells.since} (other data on the page when there are none): the main cell, then +N = more cells holding 5% or more of them; hover for every cell`,
+      width: 190, fmt: (v, r) => el("span", { "data-tip": r.cellTip, text: v }), csv: (v, r) => r.cellAll });
+  }
   for (const m of metrics) {
     cols.push({ key: `v_${m.id}`, label: m.label, num: true, fmt: (v) => fmtKind(m.kind === "now" ? "count" : m.kind, v), csv: (v) => v });
+    if (m.volume) cols.push({ key: `n_${m.id}`, label: m.volLabel || "Volume", num: true, fmt: (v, r) => (v == null ? "" : `${fmtInt(v)} / ${fmtInt(r[`b_${m.id}`])}`), csv: (v) => v });
     if (m.kind !== "now") cols.push({ key: `d_${m.id}`, label: m.kind === "count" ? "Δ %" : m.kind === "pct" ? "Δ pts" : "Δ d", num: true, fmt: (v) => (v == null ? "" : `${v > 0 ? "+" : ""}${v}`), csv: (v) => v });
   }
   const first = metrics[0];
   const exportBtn = el("button", { class: "small-btn", type: "button", text: "Export CSV", onclick: () => downloadCSV(`${page}_${dim}_${ctx.key}.csv`, cols, rows) });
   return card(`All ${dimLabel}s`, `${ctx.curText} · Δ vs ${ctx.live ? "same days last month" : ctx.prevLabel} · click a header to sort`,
     dataTable(cols, rows, { sortKey: `v_${first.id}`, sortDir: -1, maxHeight: 420 }), [el("span", { class: "count", text: `${rows.length} rows` }), exportBtn]);
+}
+
+/** D-135: SOH -> cells: the cells of the SOH's rows since the first of the 6 full months the month on month shows (each source's first
+ *  *_day column), main cell first. From the page's main source (its first period metric); an SOH with no rows there since then
+ *  takes its cells from the page's other sources. */
+const CELL_NOUN = { hoto_day: "HOTOs", installed_day: "installs", install_day: "installed sites", order_day: "orders", created_day: "tickets", comm_day: "commissioned projects" };
+function sohCells(metrics, ctx, sources) {
+  const main = metrics.find((x) => x.kind !== "now" && sources[x.src] && sources[x.src].ci.cell != null);
+  if (!main) return null;
+  const srcs = [...new Set([main.src, ...metrics.map((x) => x.src)])].map((k) => sources[k]).filter((x) => x && x.ci.cell != null && x.ci.soh != null);
+  const from = ctx.cols.length ? Math.min(...ctx.cols.map((c) => c.range[0])) : -Infinity;
+  const since = from === -Infinity ? "the start of the data" : monthLabel(monthKey(from));
+  const byName = new Map();
+  for (const src of [...new Set(srcs)]) {
+    const dayKey = Object.keys(src.ci).find((k) => k.endsWith("_day")), noun = CELL_NOUN[dayKey] || "projects";
+    for (const [name, rs] of groupRows(src, "soh")) {
+      if (byName.has(name)) continue;
+      const cnt = new Map(); let n = 0;
+      for (const x of rs) {
+        if (dayKey && !(x[src.ci[dayKey]] >= from)) continue;
+        const c = label(src.file, "cell", x[src.ci.cell]); if (!c || SKIP.has(c)) continue;
+        cnt.set(c, (cnt.get(c) || 0) + 1); n += 1;
+      }
+      if (!n) continue;
+      const top = [...cnt].sort((a, b) => b[1] - a[1]), more = top.slice(1).filter(([, v]) => v / n >= 0.05).length;
+      const pctOf = (v) => `${Math.round((100 * v) / n)}%`;
+      byName.set(name, { text: top[0][0] + (more ? ` +${more}` : ""), all: top.map(([k, v]) => `${k} ${v}`).join("; "),
+        tip: `${fmtInt(n)} ${noun} since ${since} · ` + top.slice(0, 12).map(([k, v]) => `${k} ${fmtInt(v)} (${pctOf(v)})`).join(" · ") + (top.length > 12 ? ` · ${top.length - 12} more cells` : "") });
+    }
+  }
+  const mk = Object.keys(sources[main.src].ci).find((k) => k.endsWith("_day"));
+  return { byName, what: CELL_NOUN[mk] || "projects", since };
 }
 
 // ---------------------------------------------------------------- people table (D-126)

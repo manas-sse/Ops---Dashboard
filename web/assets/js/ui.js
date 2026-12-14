@@ -112,7 +112,7 @@ export function dataTable(columns, rows, opts = {}) {
   const limit = opts.limit || 500;
   function render() {
     thead.replaceChildren(el("tr", {}, columns.map((c) => el("th", {
-      class: `${c.num ? "num " : ""}${opts.noSort ? "" : "sortable"}`, "data-tip": c.tip || null,
+      class: `${c.num ? "num " : ""}${opts.noSort ? "" : "sortable"}`, "data-tip": c.tip || null, style: c.width ? { width: `${c.width}px` } : null,  // D-135: a wider column when asked
       onclick: opts.noSort ? null : () => { state.dir = state.key === c.key ? -state.dir : (c.num ? -1 : 1); state.key = c.key; render(); },
     }, [...caps(c.label), state.key === c.key ? (state.dir > 0 ? " ▲" : " ▼") : null]))));
     let data = rows;

@@ -226,6 +226,21 @@ export function mConversion(rows, r, k, hotoDay, installDay) {
   }
   return { base, hit, pct: pct(hit, base) };
 }
+/** D-135: cumulative conversion of one HOTO month: the HOTOs of the month k back from r's month (the whole month) installed from their
+ *  HOTO up to the end of r. k = 1: M0+M1, k = 2: M0+M1+M2. With r cut at day N (MTD), the last month counts its days 1–N only. */
+export function mCumConversion(rows, r, k, hotoDay, installDay) {
+  if (!r) return { base: 0, hit: 0, pct: null };
+  const [lo, hi] = monthBoundsOf(shiftKey(monthKey(r[0]), -k));
+  let base = 0, hit = 0;
+  for (const x of rows) {
+    const h = hotoDay(x);
+    if (h == null || h < lo || h > hi) continue;
+    base += 1;
+    const i = installDay(x);
+    if (i != null && i >= h && i <= r[1]) hit += 1;
+  }
+  return { base, hit, pct: pct(hit, base) };
+}
 function shiftKey(key, n) { const [y, m] = key.split("-").map(Number); const t = y * 12 + (m - 1) + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`; }
 function monthBoundsOf(key) {
   const [y, m] = key.split("-").map(Number);

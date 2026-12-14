@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -56,6 +57,9 @@ class MetabaseClient:
                 raw = body.decode("utf-8")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:400]
+            # run logs are public: an error page (e.g. the proxy's 524) can name the Metabase host, so mask hosts and URLs (D-134)
+            detail = re.sub(r"https?://\S+", "<url>", detail)
+            detail = re.sub(r"\b[\w-]+(?:\.[\w-]+)*\.(?:com|in|net|io|org|app|co|cloud|dev)\b", "<host>", detail)
             raise MetabaseError(f"{method} /api/{path} -> HTTP {exc.code}: {detail}") from None
         except urllib.error.URLError as exc:
             raise MetabaseError(f"{method} /api/{path} -> cannot reach Metabase ({exc.reason})") from None
@@ -121,7 +125,16 @@ class MetabaseClient:
             return [dict(r) for r in _CACHE[cache_key]]
         query = {"database": db_id, "type": "native", "native": {"query": sql}}
         started = time.time()
-        res = self._request("POST", "dataset/json", body={"query": query, "format_rows": False})
+        for attempt in (1, 2):  # D-134: one retry when the proxy gives up (a busy Metabase can pass its 120 s read limit)
+            try:
+                res = self._request("POST", "dataset/json", body={"query": query, "format_rows": False})
+                break
+            except MetabaseError as exc:
+                code = next((c for c in (502, 503, 504, 524) if f"HTTP {c}" in str(exc)), None)
+                if attempt == 2 or code is None:
+                    raise
+                print(f"  Metabase gateway error HTTP {code}; retrying this extract once in 20 s", flush=True)
+                time.sleep(20)
         if isinstance(res, dict) and (res.get("error") or res.get("status") == "failed"):
             raise MetabaseError(f"export failed: {str(res.get('error'))[:400]}")
         rows = res or []
