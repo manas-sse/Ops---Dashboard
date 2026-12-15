@@ -15,7 +15,7 @@
   --grid: #ecebe5; --axis: #d3d1c7;
   --accent: #1a56db; --accent-soft: #dbeafe; --accent-ink: #1a56db;
   --brand-blue: #1a56db; --brand-sky: #00bdff; --brand-yellow: #f59e0b;
-  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #d6409f; --series-5: #57564f; --series-ctx: #c9c7bd;
   --good: #16a34a; --good-text: #166534; --good-soft: #dcfce7;
   --bad: #dc2626; --bad-text: #991b1b; --bad-soft: #fee2e2;
   --warning: #f59e0b; --warn-text: #92400e; --warn-soft: #fef3c7; --serious: #ec835a;
@@ -38,7 +38,7 @@
     --border: rgba(255, 255, 255, 0.08); --border-strong: rgba(255, 255, 255, 0.16);
     --text: #ecebe6; --text-2: #b3b2a8; --muted: #86857c; --grid: #2a2a26; --axis: #3b3a35;
     --accent: #5b8cff; --accent-soft: #1b2a4d; --accent-ink: #93b4ff;
-    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #e255aa; --series-5: #c9c7bd; --series-ctx: #45443e;
     --good: #22c55e; --good-text: #4ade80; --good-soft: #12301c;
     --bad: #ef4444; --bad-text: #f87171; --bad-soft: #3a1717;
     --warning: #f59e0b; --warn-text: #fbbf24; --warn-soft: #3a2b0f;
@@ -54,7 +54,7 @@
   --border: rgba(255, 255, 255, 0.08); --border-strong: rgba(255, 255, 255, 0.16);
   --text: #ecebe6; --text-2: #b3b2a8; --muted: #86857c; --grid: #2a2a26; --axis: #3b3a35;
   --accent: #5b8cff; --accent-soft: #1b2a4d; --accent-ink: #93b4ff;
-  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #e255aa; --series-5: #c9c7bd; --series-ctx: #45443e;
   --good: #22c55e; --good-text: #4ade80; --good-soft: #12301c;
   --bad: #ef4444; --bad-text: #f87171; --bad-soft: #3a1717;
   --warning: #f59e0b; --warn-text: #fbbf24; --warn-soft: #3a2b0f;
@@ -615,3 +615,25 @@ table.mom td .mom-share { color: var(--muted); font-weight: 500; font-size: 11px
 .row-toggle:hover { background: var(--accent-soft); color: var(--accent-ink); }
 .sub-row { color: var(--muted); padding-left: 14px; }
 table.data th.sub-col { color: var(--muted); font-style: italic; }
+/* D-138: a divider before a column group (Install -> Commissioning L7M: days 1-N | full months) */
+table.data th.col-sep, table.data td.col-sep { border-left: 2px solid var(--border-strong, var(--border)); }
+/* D-139: QHSE audit block (the QHSE team's dashboard), grouped table header, chart line toggles */
+table.data thead tr.grp-row th { position: static; text-align: center; border-bottom: 1px solid var(--border); }
+.qa-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 10px; }
+.qa-controls .block-filters { margin: 0; }
+.qa-controls .lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.qa-controls input[type="date"] { font: inherit; font-size: 12.5px; padding: 4px 8px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--surface); color: var(--text); }
+:root[data-theme="dark"] .qa-controls input[type="date"] { color-scheme: dark; }
+.qa-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 0 0 12px; }
+@media (max-width: 1100px) { .qa-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.qa-notes { margin: 6px 0 0; padding-left: 18px; color: var(--text-2); font-size: 12.5px; line-height: 1.55; }
+.qa-notes li { margin: 0 0 4px; }
+.line-toggles { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.line-toggles .chip-btn { display: inline-flex; align-items: center; gap: 6px; opacity: .6; }
+.line-toggles .chip-btn.on { background: var(--surface-2); border-color: var(--text-2); color: var(--text); opacity: 1; }
+.line-toggles .swatch { display: inline-block; width: 16px; height: 0; border-top-width: 2px; border-top-style: solid; }
+.qa-wrap table.data { width: max-content; min-width: 100%; }
+.qa-wrap table.data th, .qa-wrap table.data td { white-space: nowrap; }
+.qa-wrap table.data tbody td:first-child, .qa-wrap table.data thead tr:not(.grp-row) th:first-child { position: sticky; left: 0; z-index: 2; background: var(--surface); }
+.qa-wrap table.data thead tr:not(.grp-row) th:first-child { background: var(--surface-2); z-index: 3; }
+.qa-wrap table.data tr.total-row td:first-child { background: var(--surface-2, var(--surface)); z-index: 3; }

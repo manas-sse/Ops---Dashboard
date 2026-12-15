@@ -5,6 +5,7 @@ Usage (from the repo root):
     python -m pipeline.jobs.qhse --reuse    # recompute from the last raw extract
 Rules (docs/metrics/qhse.md): D-71 audited = task 046 done, closure TAT = 046 -> 051, open aging = days since audit;
 PP / severity / risk flag / status as Metabase Q-5424 (O-13, O-14); D-07 calendar days; IST dates (D-34); D-49 IC.
+D-139: IC audit / backend audit dates, 'quality audit required' and the audit(s) that raised each PP (aud bits: AUD_*).
 Writes data/marts/qhse/summary.json (git-ignored). Reconciliation with the QHSE sheet: docs/reconciliation/qhse.md.
 """
 from __future__ import annotations
@@ -34,6 +35,19 @@ MECH_CODES = {"QMSZ08", "QMSH13", "QMSH14", "QMSZ17", "QMSH19", "QSPZ08", "QSMSZ
               "QSMSZ06", "QSMSZ07", "QSCWZ01", "QSMSH02", "QMSZ18", "QMSZ19", "QMSH21", "QMSZ13", "QMSZ14", "QMSZ16"}
 OPEN_AGING = [(0, 1, "0-1 d"), (2, 4, "2-4 d"), (5, 7, "5-7 d"), (8, 15, "8-15 d"), (16, 30, "16-30 d"), (31, None, ">30 d")]  # D-71
 SEVERITIES = ["Zero Tolerance", "High", "Medium", "Low"]
+AUD_PHYSICAL, AUD_IC_FAIL, AUD_BACKEND_NO = 1, 2, 4  # D-139: which audit raised a PP (physical "No", IC "Fail", backend "No")
+
+
+def aud_bits(r: dict) -> int:
+    return ((AUD_PHYSICAL if r.get("source") == "physical" else 0) | (AUD_IC_FAIL if str(r.get("ic_fail")) == "1" else 0)
+            | (AUD_BACKEND_NO if str(r.get("backend_no")) == "1" else 0))
+
+
+def iso_day(v) -> date | None:
+    try:
+        return date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
 
 
 def risk_flag(code: str, severity: str) -> str:
@@ -81,12 +95,14 @@ def transform(projects: list, pps: list, extra: list, comps: dict, today: date) 
     cf = ClusterFiller(projects)  # D-86
     ex = {e["project_id"]: e for e in extra}
     by_sse = defaultdict(dict)
+    bits = defaultdict(int)  # D-139: (sseid, code) -> audits that raised it, over every row of that PP
     dq = Counter()
     for r in pps:  # one PP per (sseid, code); prefer the physical-audit row (it carries the status)
         k = r.get("code")
         if not r.get("sseid") or not k:
             dq["pp_without_sse_or_code"] += 1
             continue
+        bits[(r["sseid"], k)] |= aud_bits(r)
         cur = by_sse[r["sseid"]].get(k)
         if cur is None or (cur.get("source") != "physical" and r.get("source") == "physical"):
             by_sse[r["sseid"]][k] = r
@@ -108,11 +124,13 @@ def transform(projects: list, pps: list, extra: list, comps: dict, today: date) 
             sev = x.get("severity") or "(blank)"
             pp_out.append({"code": x["code"], "severity": sev, "status": x.get("pp_status") or "(blank)",
                            "flag": risk_flag(x["code"], sev), "component": (x.get("component") or "").strip() or "—",
-                           "issue": (x.get("issue") or "").strip() or "—", "source": x.get("source")})
+                           "issue": (x.get("issue") or "").strip() or "—", "source": x.get("source"), "aud": bits[(sse, x["code"])]})
         flags_open = Counter(x["flag"] for x in pp_out if x["status"] == "Open")
         closure = (rect - audit).days if (rect and audit and rect >= audit) else None
         if rect and audit and rect < audit:
             dq["rectified_before_audit"] += 1
+        ic_aud = iso_day(e.get("ic_audit_date"))
+        be_aud = iso_day(e.get("backend_audit_date")) if ic_aud else None  # Q-5424: backend date only where an IC audit exists
         sites.append({
             "sseid": sse, "project_id": pid,
             "region": rf(p), "city": (p.get("city") or "").strip() or "Unknown", "cluster": cf(p), "cell": p.get("cell_name") or "No cell",
@@ -120,6 +138,7 @@ def transform(projects: list, pps: list, extra: list, comps: dict, today: date) 
             "ic": e.get("ic_name") or "Not mapped", "vendor": (e.get("vendor") or "").strip() or "Not mapped",
             "inspection": e.get("inspection_type") or "(blank)", "state": p.get("project_state") or "unknown",
             "installed_on": inst, "audited_on": audit, "rectified_on": rect, "revisited_on": revisit,
+            "ic_audited_on": ic_aud, "backend_audited_on": be_aud, "audit_required": (e.get("audit_required") or "").strip() or "(blank)",
             "closure_tat": closure, "open_days": (today - audit).days if (open_pps and audit) else None,
             "n_pp": sum(1 for x in pp_out if x["source"] == "physical"), "n_pp_all": len(pp_out), "n_open": len(open_pps),
             # physical-audit punch points (default); *_all also counts failed IC-audit items, as Q-5424 / the QHSE sheet do
@@ -141,6 +160,7 @@ def summarise(sites: list[dict], today: date) -> dict:
     rectified = [s["closure_tat"] for s in sites if s["closure_tat"] is not None]
     return {
         "sites": len(sites), "sites_audited": sum(1 for s in sites if s["audited_on"]),
+        "sites_ic_audited": sum(1 for s in sites if s["ic_audited_on"]), "sites_backend_audited": sum(1 for s in sites if s["backend_audited_on"]),
         "distinct_pp": sum(s["n_pp_all"] for s in sites), "physical_pp": sum(s["n_pp"] for s in sites), "open_pp": sum(s["n_open"] for s in sites),
         "open_sites_by_flag": open_sites, "sites_audited_by_month": dict(sorted(by_month.items())[-8:]),
         "pp_by_severity_status": dict(sorted(sev_status.items())), "open_site_aging": dict(aging),
@@ -163,7 +183,8 @@ def main(argv: list[str] | None = None) -> int:
     MART.mkdir(parents=True, exist_ok=True)
     write_json(MART / "summary.json", {"extracted_at": at, "as_of": today.isoformat(), "summary": summary, "data_quality": dq})
     print(f"\nQHSE as of {today}: {summary['sites']:,} sites in scope, {summary['sites_audited']:,} audited")
-    print(json.dumps({k: summary[k] for k in ("distinct_pp", "open_pp", "open_sites_by_flag", "sites_audited_by_month", "open_site_aging")}, indent=1))
+    print(json.dumps({k: summary[k] for k in ("sites_ic_audited", "sites_backend_audited", "distinct_pp", "open_pp", "open_sites_by_flag",
+                                              "sites_audited_by_month", "open_site_aging")}, indent=1))
     print("closure TAT (all rectified):", summary["closure_tat_all"])
     print("data quality:", dq)
     return 0

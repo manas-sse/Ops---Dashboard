@@ -139,6 +139,29 @@ export function comboChart(labels, bar, line, { yFormat = (v) => v, height = 280
   return box;
 }
 
+/** D-139: bars on the left axis (counts) and lines on a right axis with its own scale (asked for on QHSE graph 3, a share of the
+ *  bars). lines: [{label, data, color, dash: [..], point: 'circle' | 'triangle' | ...}] - dash and point shape tell lines apart
+ *  without colour. Both axes are titled so the two scales can't be mixed up. */
+export function barLinesChart(labels, bar, lines, { yFormat = (v) => v, y2Format = (v) => v, height = 280, yTitle = "", y2Title = "" } = {}) {
+  const canvas = el("canvas", { role: "img", "aria-label": [bar.label, ...lines.map((l) => l.label)].join(", ") });
+  const box = el("div", { class: "chart-box", style: `height:${height}px` }, canvas);
+  requestAnimationFrame(() => {
+    const opts = baseOptions(yFormat, true), muted = token("--muted"), font = { family: token("--font") };
+    if (yTitle) opts.scales.y.title = { display: true, text: yTitle, color: muted, font };
+    opts.scales.y2 = { position: "right", display: lines.length > 0, beginAtZero: true, grid: { display: false }, border: { display: false },
+      ticks: { color: muted, callback: (v) => y2Format(v), font }, title: { display: !!y2Title, text: y2Title, color: muted, font } };
+    opts.plugins.tooltip.callbacks.label = (c) => ` ${(c.dataset.yAxisID === "y2" ? y2Format : yFormat)(c.parsed.y)}  ${c.dataset.label}`;
+    opts.plugins.legend.labels.usePointStyle = false;
+    const datasets = [{ type: "bar", label: bar.label, data: bar.data, yAxisID: "y", backgroundColor: token(bar.color), hoverBackgroundColor: token(bar.color),
+      maxBarThickness: 26, borderRadius: 4, borderSkipped: "start", order: 2 }];
+    for (const l of lines) datasets.push({ type: "line", label: l.label, data: l.data, yAxisID: "y2", borderColor: token(l.color), backgroundColor: token(l.color),
+      borderWidth: l.width || 2, borderDash: l.dash || [], pointStyle: l.point || "circle", pointRadius: 4, pointHoverRadius: 6,
+      pointBorderColor: token("--surface"), pointBorderWidth: 1.5, tension: 0, spanGaps: false, order: 1 });
+    mount(canvas, { type: "bar", data: { labels, datasets }, options: opts });
+  });
+  return box;
+}
+
 /** D-133: stacked bars. series: [{label, data, color, stack, light, legend}] (light = same colour, paler; legend: false hides it from the legend).
  *  top(stack, i) -> text above each stack; tip(datasetIndex, i) -> tooltip line; max = y-axis top (e.g. 100 for shares). */
 export function stackedBarChart(labels, series, { yFormat = (v) => v, height = 280, tip = null, top = null, max = null, onBar = null } = {}) {

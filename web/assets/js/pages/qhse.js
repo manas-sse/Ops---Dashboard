@@ -1,22 +1,69 @@
 // QHSE V3 (D-113): "Are installs safe and right first time, and who repeats mistakes?"  (D-71, D-82, docs/metrics/qhse.md)
 // Site audited = task 046; closure TAT = 046 -> 051; open aging = days since audit; punch points / severity / risk flag as Q-5424.
 // Physical-audit punch points by default; "+ IC audit fails" also counts failed IC-audit items (D-82).
-//  1. Cluster table (BAU / Expansion folds): audited vs LMTD, % ZT, % ZT + High, open Z+H, open > 30 days, closure P50, repeat ICs / vendors.
-//  2. Trend: sites audited (bars) vs sites with ZT + High (line).  3. Split: punch points by severity or component.
-//  4. Open Z+H sites by days since audit.  5. Month on month (above the lists, D-123).  6. Lists: open sites, open punch points, repeat ICs, repeat vendors.
-import { el, dataTable, segmented, projectList } from "../ui.js";
+// D-139: block 1 copies the QHSE team's dashboard (sites installed in a date range, audit type, State / Cluster / IC / vendor crew
+// view, same counting); every other table has its own ZT / H / ZT + H / M / L switch (default ZT + H); graph 3 draws one line per
+// severity picked (% of sites audited) on a right-hand axis; month on month: full months first, no lane switch.
+//  1. QHSE audits by install date.  2. Cluster table.  3. Trend.  4. Split: punch points by severity or component.
+//  5. Open sites by days since audit.  6. People.  7. Month on month (above the lists, D-123).  8. Lists.
+import { el, dataTable, segmented, projectList, metricCard } from "../ui.js";
 import { label, fmtDay, bucketOf, matcher, monthBounds, monthLabel, monthsBetween } from "../data.js";
 import { fmtInt, pct, tatSummary } from "../stats.js";
 import * as M from "../metrics.js";
-import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, chartClusters, peopleBoard } from "../layout.js";
-import { comboChart } from "../charts.js";
+import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, chartClusters, peopleBoard, blockFilters, details } from "../layout.js";
+import { barLinesChart } from "../charts.js";
 import { qhseSiteList } from "../lists.js";
 
 const SEVS = ["Zero Tolerance", "High", "Medium", "Low", "(blank)"];
 const SKIP = new Set(["", "—", "Not mapped"]);
 const box = (kids) => el("div", { class: "card" }, kids);
 const pctTxt = (p) => (p == null ? "–" : `${p < 10 ? p.toFixed(1) : Math.round(p)}%`);
+const pct1 = (p) => (p == null ? "–" : `${p.toFixed(1)}%`);
 const dTxt = (v) => (v == null ? "–" : `${Math.round(v)} d`);
+const isoOf = (d) => new Date(Date.UTC(2020, 0, 1) + d * 864e5).toISOString().slice(0, 10);
+const dayOfIso = (s) => (s ? Math.round((Date.parse(`${s}T00:00:00Z`) - Date.UTC(2020, 0, 1)) / 864e5) : NaN);
+
+// D-139: severity switch (one per table, default ZT + H). Site bits: ZT 1, High 2, Medium 4, Low 8; mechanical code 16, any other 32.
+const SEV_OPTS = [["zt", "ZT"], ["h", "H"], ["zh", "ZT + H"], ["m", "M"], ["l", "L"]];
+const SEV_BITS = { zt: 1, h: 2, zh: 3, m: 4, l: 8 };
+const SEV_NAME = { zt: "ZT", h: "High", zh: "ZT + High", m: "Medium", l: "Low", all: "any severity" };
+const SEV_LIST = { zt: ["Zero Tolerance"], h: ["High"], zh: ["Zero Tolerance", "High"], m: ["Medium"], l: ["Low"], all: SEVS };
+const SEV_BIT_OF = { "Zero Tolerance": 1, High: 2, Medium: 4, Low: 8 };
+const MECH = 16, NONMECH = 32;
+const sevPick = (v, allowAll = false) => (v === "all" && allowAll ? "all" : SEV_BITS[v] ? v : "zh");
+// graph 3 lines: colour + dash + point shape per severity (fixed, so a line keeps its look whichever others are on)
+const LINE = { zt: { color: "--series-4", dash: [], point: "circle" }, h: { color: "--series-2", dash: [6, 4], point: "triangle" },
+  zh: { color: "--series-5", dash: [], point: "rect", width: 2.5 }, m: { color: "--series-1", dash: [2, 3], point: "rectRot" }, l: { color: "--series-3", dash: [9, 3, 2, 3], point: "crossRot" } };
+
+// QHSE dashboard copy (block 1): audit types, which audits' punch points count (bits: 1 physical "No", 2 IC "Fail", 4 backend "No")
+const QA_TYPES = [["all", "All audit types"], ["ic", "IC audit"], ["be", "Backend audit"], ["phys", "Physical audit"], ["icphys", "IC + Physical audit"]];
+const QA_AUD = { all: 7, ic: 2, be: 4, phys: 1, icphys: 3 };
+const QA_VIEWS = [["region", "State"], ["cluster", "Cluster"], ["ic", "IC"], ["vendor", "Vendor crew"]];
+const RISKS = [["zt", "Zero tolerance", 1], ["h", "High risk", 2], ["m", "Medium risk", 4], ["l", "Low risk", 8], ["mech", "Mechanical risk", MECH], ["non", "Non-mechanical risk", NONMECH]];
+
+/** D-139: per-site punch-point bits, worked out once per data load. pres[a] / nc[a]: points raised by audit a (0 physical "No",
+ *  1 IC "Fail", 2 backend "No") and those of them not Closed; openB: points with status Open; cntP / cntA: punch points per
+ *  severity (physical only / all), 4 per site; ix: fact row -> index. */
+function siteBits(f) {
+  if (f._bits) return f._bits;
+  const pc = f.ppci, n = f.facts.length;
+  const pres = [new Uint8Array(n), new Uint8Array(n), new Uint8Array(n)], nc = [new Uint8Array(n), new Uint8Array(n), new Uint8Array(n)];
+  const openB = new Uint8Array(n), cntP = new Uint16Array(n * 4), cntA = new Uint16Array(n * 4);
+  const sevD = f.dims.severity || [], sev = sevD.map((s) => SEV_BIT_OF[s] || 0), sevIx = sevD.map((s) => ["Zero Tolerance", "High", "Medium", "Low"].indexOf(s));
+  const mech = (f.dims.flag || []).map((s) => (s === "Z+H mechanical" ? MECH : NONMECH));
+  const st = f.dims.status || [], openI = st.indexOf("Open"), closedI = st.indexOf("Closed"), physI = (f.dims.source || []).indexOf("physical");
+  const hasAud = pc.aud != null;
+  for (const p of f.pps) {
+    const i = p[pc.site], b = sev[p[pc.severity]] | mech[p[pc.flag]], k = sevIx[p[pc.severity]], phys = p[pc.source] === physI;
+    const aud = hasAud ? p[pc.aud] : (phys ? 1 : 2);
+    const notClosed = p[pc.status] !== closedI;
+    for (let a = 0; a < 3; a++) if (aud & (1 << a)) { pres[a][i] |= b; if (notClosed) nc[a][i] |= b; }
+    if (p[pc.status] === openI) openB[i] |= b;
+    if (k >= 0) { cntA[i * 4 + k]++; if (phys) cntP[i * 4 + k]++; }
+  }
+  const ix = new Map(); f.facts.forEach((r, i) => ix.set(r, i));
+  return (f._bits = { pres, nc, openB, cntP, cntA, ix });
+}
 
 export function render(main, { data, state, setState, ctx }) {
   const f = data.qhse, c = f.ci, pc = f.ppci, asOf = data.meta.as_of_day, last = ctx.last;
@@ -25,86 +72,204 @@ export function render(main, { data, state, setState, ctx }) {
   const rows = keepIdx.map((i) => f.facts[i]);
   const base = state.qhseBase === "installed" ? "installed" : "audited";
   const withIC = state.qhsePP === "all";
-  const colZT = withIC ? c.zt_all : c.zt, colZH = withIC ? c.zh_all : c.zh, colPP = withIC ? c.n_pp_all : c.n_pp;
   const inR = M.inRange, cl = (x) => label(f, "cluster", x[c.cluster]);
   const list = qhseSiteList(f);
-  const openSites = (title, xs) => openList({ title, sub: `${fmtInt(xs.length)} sites`, cols: list.cols, rows: xs.map(list.row), noun: "sites", filename: `${title.replace(/\W+/g, "_").toLowerCase()}.csv` });
-  const btn = (xs, title) => (xs.length ? el("button", { type: "button", class: "link-btn", text: fmtInt(xs.length), onclick: (e) => { e.stopPropagation(); openSites(title, xs); } }) : el("span", { class: "count", text: "0" }));
+  const openSites = (title, xs, lst = list) => openList({ title, sub: `${fmtInt(xs.length)} sites`, cols: lst.cols, rows: xs.map(lst.row), noun: "sites", filename: `${title.replace(/\W+/g, "_").toLowerCase()}.csv` });
+  const btn = (xs, title, lst) => (xs.length ? el("button", { type: "button", class: "link-btn", text: fmtInt(xs.length), onclick: (e) => { e.stopPropagation(); openSites(title, xs, lst); } }) : el("span", { class: "count", text: "0" }));
   const audited = M.memoRange((rs, r) => rs.filter((x) => inR(x[c.audit_day], r)));
   const baseRows = M.memoRange((rs, r) => (base === "installed" ? rs.filter((x) => inR(x[c.install_day], r) && x[c.audit_day] != null) : audited(rs, r)));
   const rectified = M.memoRange((rs, r) => rs.filter((x) => inR(x[c.rect_day], r) && x[c.closure_tat] != null).map((x) => x[c.closure_tat]));
   const ageOf = (x) => (x[c.audit_day] == null ? null : asOf - x[c.audit_day]);
-  const openZH = (x) => x[c.open_mech] > 0 || x[c.open_nonmech] > 0;
-  // repeat offenders: same IC / vendor in the same cluster with 2+ ZT sites in the trailing 30 days
-  const repeat = (dimKey) => {
-    const g = new Map();
+  const B = siteBits(f), ixOf = (x) => B.ix.get(x);
+  const sevAt = (x) => { const i = ixOf(x); return withIC ? (B.pres[0][i] | B.pres[1][i] | B.pres[2][i]) : B.pres[0][i]; };
+  const hasS = (bits) => (x) => (sevAt(x) & bits) !== 0;
+  const openS = (bits) => (x) => (B.openB[ixOf(x)] & bits) !== 0;
+  const sevSwitch = (key, cur, withAll = false) => [el("span", { class: "rank-label", text: "Severity" }),
+    segmented([...SEV_OPTS, ...(withAll ? [["all", "All"]] : [])], cur, (v) => setState({ [key]: v }), "Severity")];
+  const ctrl = (kids) => el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start", gap: "10px", flexWrap: "wrap" } }, kids);
+  // repeat offenders: same IC / vendor in the same cluster with 2+ sites with the severity picked in the trailing 30 days
+  const repeat = (dimKey, bits) => {
+    const g = new Map(), has = hasS(bits);
     for (const x of rows) {
-      if (!x[colZT] || x[c.audit_day] == null || x[c.audit_day] < last - 29 || x[c.audit_day] > last) continue;
+      if (x[c.audit_day] == null || x[c.audit_day] < last - 29 || x[c.audit_day] > last || !has(x)) continue;
       const name = label(f, dimKey, x[c[dimKey]]); if (!name || name === "Not mapped" || name === "—") continue;
       const k = `${name}|${cl(x)}`; if (!g.has(k)) g.set(k, []); g.get(k).push(x);
     }
-    return [...g.entries()].filter(([, xs]) => xs.length >= 2).map(([k, xs]) => ({ name: k.split("|")[0], cluster: k.split("|")[1], zt: xs.length, sites: xs.map((x) => x[c.sseid]).join(", ") }));
+    return [...g.entries()].filter(([, xs]) => xs.length >= 2).map(([k, xs]) => ({ name: k.split("|")[0], cluster: k.split("|")[1], n: xs.length, sites: xs.map((x) => x[c.sseid]).join(", ") }));
   };
-  const icRep = repeat("ic"), venRep = repeat("vendor");
-
-  // ---------------- 1 · cluster table
   const clusters = [...new Set(rows.map(cl))].filter((k) => !SKIP.has(k));
+
+  // ---------------- 1 · QHSE audits by install date (D-139: the QHSE team's dashboard, same switches, filters and counting)
+  {
+    const qaType = QA_AUD[state.qaType] ? state.qaType : "all";
+    const qaView = QA_VIEWS.some(([k]) => k === state.qaView) ? state.qaView : "region";
+    let qaMin = asOf; for (const x of rows) { const d = x[c.install_day]; if (d != null && d < qaMin) qaMin = d; }
+    const clampD = (d) => Math.min(asOf, Math.max(qaMin, d));
+    let qaFrom = clampD(Number.isFinite(state.qaFrom) ? state.qaFrom : asOf - 29), qaTo = clampD(Number.isFinite(state.qaTo) ? state.qaTo : asOf);
+    if (qaFrom > qaTo) [qaFrom, qaTo] = [qaTo, qaFrom];
+    const inDates = rows.filter((x) => x[c.install_day] != null && x[c.install_day] >= qaFrom && x[c.install_day] <= qaTo);
+    const bfQa = blockFilters(state, setState, "qa", f, inDates, { dims: [["region", "State"], ["cluster", "Cluster"], ["ic", "IC name"], ["vendor", "Vendor crew"]], title: "Filters" });
+    const scope = bfQa.note ? inDates.filter(bfQa.keep) : inDates;
+    const has = (col) => (x) => col != null && x[col] != null;
+    const icA = has(c.ic_audit_day), beA = has(c.be_audit_day), phA = has(c.audit_day);
+    const isAud = { all: (x) => icA(x) || beA(x) || phA(x), ic: icA, be: beA, phys: phA, icphys: (x) => icA(x) || phA(x) }[qaType];
+    const am = QA_AUD[qaType];
+    const presOf = (i) => (am & 1 ? B.pres[0][i] : 0) | (am & 2 ? B.pres[1][i] : 0) | (am & 4 ? B.pres[2][i] : 0);
+    const ncOf = (i) => (am & 1 ? B.nc[0][i] : 0) | (am & 2 ? B.nc[1][i] : 0) | (am & 4 ? B.nc[2][i] : 0);
+    const notReq = (x) => c.audit_req != null && label(f, "audit_req", x[c.audit_req]) === "No";
+    const qaList = {
+      cols: [...list.cols.filter((x) => !["audit", "open", "mech"].includes(x.key)), { key: "inst", label: "Installed", fmt: fmtDay, csv: fmtDay },
+        { key: "icA", label: "IC audit", fmt: fmtDay, csv: fmtDay }, { key: "beA", label: "Backend audit", fmt: fmtDay, csv: fmtDay }, { key: "phA", label: "Physical audit", fmt: fmtDay, csv: fmtDay },
+        { key: "open", label: "Open points", num: true }],
+      row: (x) => ({ ...list.row(x), inst: x[c.install_day], icA: c.ic_audit_day != null ? x[c.ic_audit_day] : null, beA: c.be_audit_day != null ? x[c.be_audit_day] : null, phA: x[c.audit_day] }),
+    };
+    const qaRow = (name, xs) => {
+      const r = { name, xs, inst: xs.length, audL: [], unL: [], nrL: [], noL: [] };
+      const risk = RISKS.map(() => ({ sites: [], closed: 0 }));
+      for (const x of xs) {
+        const i = ixOf(x), a = isAud(x), pm = presOf(i), nm = ncOf(i);
+        (a ? r.audL : r.unL).push(x);
+        if (notReq(x)) r.nrL.push(x);
+        // no punch points: none raised in the audit type picked; for All audit types the QHSE dashboard uses pp_flag = a physical-audit point
+        if (a && (qaType === "all" ? B.pres[0][i] === 0 : pm === 0)) r.noL.push(x);
+        RISKS.forEach(([, , bit], k) => { if (pm & bit) { risk[k].sites.push(x); if (!(nm & bit)) risk[k].closed++; } });
+      }
+      r.aud = r.audL.length; r.pAud = r.inst ? pct(r.aud, r.inst) : null; r.un = r.unL.length; r.nr = r.nrL.length;
+      r.no = r.noL.length; r.pNo = r.aud ? pct(r.no, r.aud) : null;
+      RISKS.forEach(([k], j) => { const s = risk[j]; r[`s_${k}`] = s.sites; r[`n_${k}`] = s.sites.length; r[`k_${k}`] = s.closed; r[`p_${k}`] = r.aud ? pct(s.sites.length, r.aud) : null; r[`c_${k}`] = s.sites.length ? pct(s.closed, s.sites.length) : null; });
+      return r;
+    };
+    const gName = (x) => label(f, qaView, x[c[qaView]]) || "Not mapped";
+    const groups = new Map(); for (const x of scope) { const k = gName(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+    const qRows = [...groups.entries()].map(([k, xs]) => qaRow(k, xs));
+    const T = { ...qaRow("Total", scope), footer: true };
+    const typeTxt = QA_TYPES.find(([k]) => k === qaType)[1], viewTxt = QA_VIEWS.find(([k]) => k === qaView)[1];
+    const rangeTxt = `${fmtDay(qaFrom)} – ${fmtDay(qaTo)}`;
+    const cnt = (key, what) => (v, r) => btn(r[key], `${r.name} · ${what} · ${typeTxt} · installed ${rangeTxt}`, qaList);
+    const qCols = [
+      { key: "name", label: viewTxt },
+      { key: "inst", label: "Installed", num: true, cls: "col-sep", fmt: cnt("xs", "installed") },
+      { key: "aud", label: "Audited", num: true, fmt: cnt("audL", "audited") },
+      { key: "pAud", label: "Audit conducted %", num: true, fmt: pct1 },
+      { key: "un", label: "Un-audited", num: true, fmt: cnt("unL", "not audited") },
+      { key: "nr", label: "Audit not required", num: true, tip: "Installed sites marked \"quality audit required: No\"", fmt: cnt("nrL", "audit not required") },
+      ...RISKS.flatMap(([k, name]) => [
+        { key: `n_${k}`, label: "Unique sites", num: true, cls: "col-sep", fmt: cnt(`s_${k}`, `${name.toLowerCase()} sites`) },
+        { key: `p_${k}`, label: "% of audited", num: true, fmt: pct1 },
+        { key: `c_${k}`, label: "Closure %", num: true, fmt: (v, r) => (v == null ? "–" : el("span", { "data-tip": `${fmtInt(r[`k_${k}`])} of ${fmtInt(r[`n_${k}`])} sites have every ${name.toLowerCase()} point closed`, text: pct1(v) })) },
+      ]),
+      { key: "no", label: "Unique sites", num: true, cls: "col-sep", fmt: cnt("noL", "no punch points") },
+      { key: "pNo", label: "% of audited", num: true, fmt: pct1 },
+    ];
+    const grp = [{ label: "", span: 1 }, { label: "Audit coverage", span: 5, cls: "col-sep" }, ...RISKS.map(([, name]) => ({ label: name, span: 3, cls: "col-sep" })), { label: "No punch points", span: 2, cls: "col-sep" }];
+    const dateIn = (v, key, aria) => el("input", { type: "date", value: isoOf(v), min: isoOf(qaMin), max: isoOf(asOf), "aria-label": aria,
+      onchange: (e) => { const d = dayOfIso(e.target.value); if (Number.isFinite(d)) setState({ [key]: clampD(d) }); } });
+    const changed = Number.isFinite(state.qaFrom) || Number.isFinite(state.qaTo) || bfQa.note;
+    const tile = (lab, value, foot) => metricCard({ label: lab, value, foot });
+    const notes = [
+      ["Unit", "every count is of sites (SSE IDs); a site with several punch points counts once."],
+      ["Scope", "sites installed (task 039B done) between the two dates, by default the last 30 days up to today. The top-bar filters and this block's State, Cluster, IC and Vendor crew filters narrow it."],
+      ["Audited", "IC audit = an IC audit finished; Backend audit = the backend audit task (045) done on a site with an IC audit; Physical audit = the audit task (046) done. IC + Physical = either of those two; All audit types = any of the three."],
+      ["Un-audited", "installed, with no audit of the type picked. Audit not required = installed sites marked \"quality audit required: No\"."],
+      ["Risk columns", "sites with at least one punch point of that kind raised in the audit type picked: IC audit = an item the IC marked Fail; Backend audit = an item the backend reviewer marked No; Physical audit = an item answered No in the physical audit; All audit types = any of the three. Mechanical = the 21 mechanical field codes (all Zero Tolerance or High); non-mechanical = every other code."],
+      ["% of audited", "those sites ÷ sites audited, same audit type and filters."],
+      ["Closure %", "share of those sites where every punch point of that kind is Closed. IC and backend points with no physical-audit status count as not closed."],
+      ["No punch points", "audited sites with no punch point raised in the audit type picked. For All audit types this follows the QHSE dashboard: no physical-audit point, so it can overlap the risk columns, which count all three audits."],
+    ];
+    main.append(block(1, "QHSE audits by install date", `Sites installed ${rangeTxt} · ${typeTxt} · counted as the QHSE team's dashboard counts them · click a count for its sites`,
+      el("div", { class: "qa-controls" }, [el("span", { class: "lbl", text: "Installed" }), dateIn(qaFrom, "qaFrom", "Installed from"), el("span", { class: "count", text: "to" }), dateIn(qaTo, "qaTo", "Installed to"), bfQa.node,
+        changed ? el("button", { type: "button", class: "ms-link", text: "Reset filters", onclick: () => setState({ qaFrom: null, qaTo: null, blockFilters: { ...(state.blockFilters || {}), qa: {} } }) }) : null]),
+      ctrl([el("span", { class: "rank-label", text: "Audit type" }), segmented(QA_TYPES, qaType, (v) => setState({ qaType: v }), "Audit type"),
+        el("span", { class: "rank-label", text: "View by" }), segmented(QA_VIEWS, qaView, (v) => setState({ qaView: v }), "View by")]),
+      el("div", { class: "qa-tiles" }, [
+        tile("Installed sites", fmtInt(T.inst), `${fmtInt(T.aud)} audited`),
+        tile("Audit conducted", pct1(T.pAud), `${fmtInt(T.aud)} of ${fmtInt(T.inst)} installed`),
+        tile("Un-audited sites", fmtInt(T.un), `of ${fmtInt(T.inst)} installed`),
+        tile("Zero tolerance sites", pct1(T.p_zt), `${fmtInt(T.n_zt)} of ${fmtInt(T.aud)} audited`),
+        tile("Mechanical risk sites", pct1(T.p_mech), `${fmtInt(T.n_mech)} of ${fmtInt(T.aud)} audited`),
+        tile("No punch point sites", pct1(T.pNo), `${fmtInt(T.no)} of ${fmtInt(T.aud)} audited`),
+      ]),
+      el("div", { class: "card qa-wrap" }, [dataTable(qCols, qRows, { groups: grp, sortKey: "inst", sortDir: -1, maxHeight: 560, footer: T }),
+        details("How each metric is counted", null, el("ul", { class: "qa-notes" }, notes.map(([k, t]) => el("li", {}, [el("b", { text: `${k}: ` }), t]))))])));
+  }
+
+  // ---------------- 2 · cluster table (severity switch, D-139)
+  const s2 = sevPick(state.qhseSev2), b2 = SEV_BITS[s2], n2 = SEV_NAME[s2], has2 = hasS(b2), open2 = openS(b2);
+  const icRep2 = repeat("ic", b2), venRep2 = repeat("vendor", b2);
   const cRow = (name) => {
     const rs = M.groupBy(rows, cl)(name), aud = audited(rs, ctx.cur), b = baseRows(rs, ctx.cur);
-    const zt = b.filter((x) => x[colZT]), zh = b.filter((x) => x[colZH]), open = rs.filter(openZH), old = open.filter((x) => ageOf(x) > 30);
-    return { name, aud, nA: aud.length, lm: audited(rs, ctx.prevSame).length, nB: b.length, zt, pZT: b.length ? pct(zt.length, b.length) : null, zh, pZH: b.length ? pct(zh.length, b.length) : null,
+    const zs = b.filter(has2), open = rs.filter(open2), old = open.filter((x) => ageOf(x) > 30);
+    return { name, aud, nA: aud.length, lm: audited(rs, ctx.prevSame).length, nB: b.length, zs, pS: b.length ? pct(zs.length, b.length) : null,
       open, nOpen: open.length, old, nOld: old.length, p50: tatSummary(rectified(rs, ctx.cur)).p50,
-      ic: icRep.filter((r) => r.cluster === name).length, ven: venRep.filter((r) => r.cluster === name).length };
+      ic: icRep2.filter((r) => r.cluster === name).length, ven: venRep2.filter((r) => r.cluster === name).length };
   };
   const cRows = clusters.map(cRow).filter((r) => r.nA || r.nOpen);
-  const zTone = (p) => (p == null ? "flat" : p >= 10 ? "bad" : p >= 5 ? "warn" : "good");
+  const zTone = (p) => (s2 !== "zt" || p == null ? null : p >= 10 ? "bad" : p >= 5 ? "warn" : "good");
   const cols = [
     { key: "name", label: "Cluster" },
     { key: "nA", label: "Sites audited MTD", num: true, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.aud, `${r.name} · sites audited ${ctx.curText}`)) },
     { key: "dl", label: "vs LMTD", num: true, fmt: (v, r) => { const d = M.delta(r.nA, r.lm, "count", "up"); return d ? el("span", { class: `delta ${d.tone}`, "data-tip": `LMTD ${fmtInt(r.lm)}`, text: `${d.arrow} ${d.text}` }) : "–"; } },
-    { key: "pZT", label: "% with ZT", num: true, tip: `Sites ${base === "installed" ? "installed (and audited)" : "audited"} this month with a Zero Tolerance point${withIC ? " (incl. IC audit fails)" : " (physical audit)"}`,
-      fmt: (v, r) => (v == null ? "–" : el("span", { class: "split-cell" }, [el("span", { class: `pill ${zTone(v)}`, text: pctTxt(v) }), r.footer ? null : el("small", {}, [btn(r.zt, `${r.name} · sites with ZT`)])])) },
-    { key: "pZH", label: "% with ZT + High", num: true, fmt: (v, r) => (v == null ? "–" : el("span", { class: "split-cell" }, [pctTxt(v), r.footer ? null : el("small", {}, [btn(r.zh, `${r.name} · sites with ZT or High`)])])) },
-    { key: "nOpen", label: "Open Z+H sites", num: true, tip: "Sites with an open Zero Tolerance or High punch point (live)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.open, `${r.name} · open Z+H sites`)) },
-    { key: "nOld", label: "> 30 days open", num: true, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.old, `${r.name} · Z+H open more than 30 days`)) },
+    { key: "pS", label: `% with ${n2}`, num: true, tip: `Sites ${base === "installed" ? "installed (and audited)" : "audited"} this month with a ${n2} point${withIC ? " (incl. IC audit fails)" : " (physical audit)"}`,
+      fmt: (v, r) => (v == null ? "–" : el("span", { class: "split-cell" }, [zTone(v) ? el("span", { class: `pill ${zTone(v)}`, text: pctTxt(v) }) : pctTxt(v), r.footer ? null : el("small", {}, [btn(r.zs, `${r.name} · sites with ${n2}`)])])) },
+    { key: "nOpen", label: `Open ${n2} sites`, num: true, tip: `Sites with an open ${n2} punch point (live)`, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.open, `${r.name} · open ${n2} sites`)) },
+    { key: "nOld", label: "> 30 days open", num: true, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.old, `${r.name} · ${n2} open more than 30 days`)) },
     { key: "p50", label: "Closure P50", num: true, tip: "Audit (046) → rectification (051), sites rectified this month", fmt: dTxt },
-    { key: "ic", label: "ICs 2+ ZT", num: true, tip: "ICs with 2+ ZT sites in this cluster in the last 30 days", fmt: fmtInt },
-    { key: "ven", label: "Vendors 2+ ZT", num: true, fmt: fmtInt },
+    { key: "ic", label: `ICs 2+ ${n2}`, num: true, tip: `ICs with 2+ ${n2} sites in this cluster in the last 30 days`, fmt: fmtInt },
+    { key: "ven", label: `Vendors 2+ ${n2}`, num: true, fmt: fmtInt },
   ];
   const totalOf = (rs, name) => {
     const names = new Set(rs.map((r) => r.name)), sub = rows.filter((x) => names.has(cl(x))), b = baseRows(sub, ctx.cur), s = (k) => rs.reduce((a, r) => a + r[k], 0);
-    return { footer: true, name, nA: s("nA"), lm: s("lm"), pZT: b.length ? pct(b.filter((x) => x[colZT]).length, b.length) : null, pZH: b.length ? pct(b.filter((x) => x[colZH]).length, b.length) : null,
+    return { footer: true, name, nA: s("nA"), lm: s("lm"), pS: b.length ? pct(b.filter(has2).length, b.length) : null,
       nOpen: s("nOpen"), nOld: s("nOld"), p50: tatSummary(rectified(sub, ctx.cur)).p50, ic: s("ic"), ven: s("ven") };
   };
-  const sumParts = (t) => [el("span", {}, ["Audited ", el("b", { text: fmtInt(t.nA) })]), el("span", {}, ["ZT ", el("b", { text: pctTxt(t.pZT) })]), el("span", {}, ["Open Z+H ", el("b", { text: fmtInt(t.nOpen) })])];
+  const sumParts = (t) => [el("span", {}, ["Audited ", el("b", { text: fmtInt(t.nA) })]), el("span", {}, [`${n2} `, el("b", { text: pctTxt(t.pS) })]), el("span", {}, [`Open ${n2} `, el("b", { text: fmtInt(t.nOpen) })])];
   const allT = totalOf(cRows, "All clusters");
-  main.append(block(1, "Quality by cluster", `${ctx.curText} · ${ctx.curRange} · open points live · click a count for its sites`,
-    el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start", gap: "10px" } }, [
-      el("span", { class: "rank-label", text: "% base" }), segmented([["audited", "Sites audited"], ["installed", "Sites installed"]], base, (v) => setState({ qhseBase: v }), "% base"),
-      el("span", { class: "rank-label", text: "Punch points" }), segmented([["physical", "Physical audit"], ["all", "+ IC audit fails"]], withIC ? "all" : "physical", (v) => setState({ qhsePP: v }), "Punch points counted")]),
-    el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nA)} sites audited · ${pctTxt(allT.pZT)} with ZT · ${pctTxt(allT.pZH)} with ZT + High · ${fmtInt(allT.nOpen)} sites with open Z+H (${fmtInt(allT.nOld)} over 30 days) · ${icRep.length} ICs and ${venRep.length} vendors with 2+ ZT in 30 days` }),
+  main.append(block(2, "Quality by cluster", `${ctx.curText} · ${ctx.curRange} · open points live · click a count for its sites`,
+    ctrl([el("span", { class: "rank-label", text: "% base" }), segmented([["audited", "Sites audited"], ["installed", "Sites installed"]], base, (v) => setState({ qhseBase: v }), "% base"),
+      el("span", { class: "rank-label", text: "Punch points" }), segmented([["physical", "Physical audit"], ["all", "+ IC audit fails"]], withIC ? "all" : "physical", (v) => setState({ qhsePP: v }), "Punch points counted"),
+      ...sevSwitch("qhseSev2", s2)]),
+    el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nA)} sites audited · ${pctTxt(allT.pS)} with ${n2} · ${fmtInt(allT.nOpen)} sites with open ${n2} (${fmtInt(allT.nOld)} over 30 days) · ${icRep2.length} ICs and ${venRep2.length} vendors with 2+ ${n2} sites in 30 days` }),
     tierTable({ rows: cRows, cols, totalOf, sumParts, tier: state.tier, onTier: (v) => setState({ tier: v }), sortKey: "nA", sortDir: -1 })));
 
-  // ---------------- 2 · trend
+  // ---------------- 3 · trend: sites audited (bars, left axis) and % of them with each severity picked (lines, right axis; D-139)
   // D-125: the graph's own cluster picker (this graph only, inside the top-bar filters)
   const cp = chartClusters(state, setState, "qhse", rows.map(cl));
   const gRows = rows.filter((x) => cp.keep(cl(x)));
   const grain = ["mom", "wow", "dod"].includes(state.qhseGrain) ? state.qhseGrain : "wow";
-  const aDay = new Map(), zDay = new Map();
-  for (const x of gRows) { const d = x[c.audit_day]; if (d == null) continue; aDay.set(d, (aDay.get(d) || 0) + 1); if (x[colZH]) zDay.set(d, (zDay.get(d) || 0) + 1); }
-  const labels = [], as = [], zs = [];
-  const addRange = (lbl, a, b) => { let n = 0, z = 0; for (let d = a; d <= b; d++) { n += aDay.get(d) || 0; z += zDay.get(d) || 0; } labels.push(lbl); as.push(n); zs.push(z); };
+  const picked = (Array.isArray(state.qhseLines) ? state.qhseLines : ["zh"]).filter((k) => SEV_BITS[k]);
+  const aDay = new Map(), sDay = Object.fromEntries(SEV_OPTS.map(([k]) => [k, new Map()]));
+  for (const x of gRows) {
+    const d = x[c.audit_day]; if (d == null) continue;
+    aDay.set(d, (aDay.get(d) || 0) + 1);
+    const s = sevAt(x); for (const [k] of SEV_OPTS) if (s & SEV_BITS[k]) sDay[k].set(d, (sDay[k].get(d) || 0) + 1);
+  }
+  const labels = [], as = [], ss = Object.fromEntries(SEV_OPTS.map(([k]) => [k, []]));
+  const addRange = (lbl, a, b) => {
+    let n = 0; const z = Object.fromEntries(SEV_OPTS.map(([k]) => [k, 0]));
+    for (let d = a; d <= b; d++) { n += aDay.get(d) || 0; for (const [k] of SEV_OPTS) z[k] += sDay[k].get(d) || 0; }
+    labels.push(lbl); as.push(n); for (const [k] of SEV_OPTS) ss[k].push(n ? Math.round((1000 * z[k]) / n) / 10 : null);
+  };
   if (grain === "dod") for (let d = last - (daySpanOf(state) - 1); d <= last; d++) addRange(fmtDay(d).slice(0, 6), d, d);
   else if (grain === "wow") for (let w = 11; w >= 0; w--) { const b = last - 7 * w, a = b - 6; addRange(`${fmtDay(a).slice(0, 6)}–${fmtDay(b).slice(0, 6)}`, a, b); }
   else for (const k of monthsBetween(data.meta.windows.YTD[0], last)) { const [a, b] = monthBounds(k); addRange(monthLabel(k) + (b > last ? " (MTD)" : ""), a, Math.min(b, last)); }
-  main.append(block(2, "Audits and ZT + High over time", `Bars = sites audited, dashed line = sites audited with a ZT or High point${withIC ? " (incl. IC audit fails)" : ""}${cp.note}`,
-    box([el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["mom", "Month on month"], ["wow", "Week on week"], ["dod", "Day on day"]], grain, (v) => setState({ qhseGrain: v }), "Grain"), grain === "dod" ? daySpanSwitch(state, setState) : null, cp.node]),
-      comboChart(labels, { label: "Sites audited", data: as, color: "--series-1" }, { label: "Sites with ZT + High", data: zs, color: "--series-2" }, { yFormat: (v) => fmtInt(v), height: 290 })])));
+  const toggles = el("span", { class: "line-toggles" }, [el("span", { class: "rank-label", text: "Lines" }), ...SEV_OPTS.map(([k, t]) => {
+    const on = picked.includes(k), st = LINE[k];
+    return el("button", { type: "button", class: `chip-btn${on ? " on" : ""}`, "aria-pressed": String(on), "data-tip": `% of sites audited with a ${SEV_NAME[k]} point`,
+      onclick: () => setState({ qhseLines: on ? picked.filter((x) => x !== k) : SEV_OPTS.map(([x]) => x).filter((x) => x === k || picked.includes(x)) }) },
+    [el("span", { class: "swatch", style: { borderTopColor: `var(${st.color})`, borderTopStyle: st.dash.length ? (st.dash[0] <= 2 ? "dotted" : "dashed") : "solid" } }), t]);
+  })]);
+  main.append(block(3, "Audits and punch points over time", `Bars = sites audited (left axis) · lines = % of those sites with a point of each severity picked (right axis)${withIC ? ", incl. IC audit fails" : ", physical audit"}${cp.note}`,
+    box([ctrl([segmented([["mom", "Month on month"], ["wow", "Week on week"], ["dod", "Day on day"]], grain, (v) => setState({ qhseGrain: v }), "Grain"), grain === "dod" ? daySpanSwitch(state, setState) : null, cp.node]),
+      ctrl([toggles]),
+      barLinesChart(labels, { label: "Sites audited", data: as, color: "--series-ctx" },
+        picked.map((k) => ({ label: `% with ${SEV_NAME[k]}`, data: ss[k], ...LINE[k] })),
+        { yFormat: (v) => fmtInt(v), y2Format: (v) => `${v}%`, height: 300, yTitle: "Sites audited", y2Title: "% of sites audited" })])));
 
-  // ---------------- 3 · split: punch points on sites audited this month, by severity or component
+  // ---------------- 4 · split: punch points on sites audited this month, by severity or component (severity switch + All, D-139)
+  const s4 = sevPick(state.qhseSev4, true), sevs4 = new Set(SEV_LIST[s4]);
   const keep = new Set(keepIdx), audIdx = new Set(keepIdx.filter((i) => inR(f.facts[i][c.audit_day], ctx.cur)));
   const ppAll = f.pps.filter((p) => keep.has(p[pc.site]) && (withIC || label(f, "source", p[pc.source]) === "physical"));
-  const ppCur = ppAll.filter((p) => audIdx.has(p[pc.site]));
+  const ppCur = ppAll.filter((p) => audIdx.has(p[pc.site]) && sevs4.has(label(f, "severity", p[pc.severity]) || "(blank)"));
   const by = state.qhseSplit === "component" ? "component" : "severity";
   const catOf0 = (p) => label(f, by, p[pc[by]]) || "(blank)";
   const counts = new Map(); for (const p of ppCur) counts.set(catOf0(p), (counts.get(catOf0(p)) || 0) + 1);
@@ -114,53 +279,63 @@ export function render(main, { data, state, setState, ctx }) {
   const sRow = (name, ps) => { const r = { name, n: ps.length }; for (const k of cats) r[`c_${k}`] = ps.filter((p) => catOf(p) === k).length; return r; };
   const sRows = clusters.map((n) => sRow(n, ppCur.filter((p) => siteCl(p) === n))).filter((r) => r.n);
   const sTot = { ...sRow("All clusters", ppCur), footer: true };
-  const sCell = (k) => (v, r) => (!v ? el("span", { class: "count", text: "·" }) : el("span", { class: "split-cell" }, [fmtInt(v), el("small", { text: pctTxt(pct(v, r.n)) })]));
-  main.append(block(3, "What the punch points are", `Punch points on sites audited in ${ctx.curText} (${fmtInt(ppCur.length)})${withIC ? " incl. IC audit fails" : ", physical audit"} · count and share of the cluster's points`,
-    box([el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["severity", "Severity"], ["component", "Component"]], by, (v) => setState({ qhseSplit: v }), "Split")]),
+  const sCell = () => (v, r) => (!v ? el("span", { class: "count", text: "·" }) : el("span", { class: "split-cell" }, [fmtInt(v), el("small", { text: pctTxt(pct(v, r.n)) })]));
+  main.append(block(4, "What the punch points are", `${SEV_NAME[s4] === "any severity" ? "All" : SEV_NAME[s4]} punch points on sites audited in ${ctx.curText} (${fmtInt(ppCur.length)})${withIC ? " incl. IC audit fails" : ", physical audit"} · count and share of the cluster's points`,
+    box([ctrl([segmented([["severity", "Severity"], ["component", "Component"]], by, (v) => setState({ qhseSplit: v }), "Split"), ...sevSwitch("qhseSev4", s4, true)]),
       dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "Punch points", num: true, fmt: fmtInt }, ...cats.map((k) => ({ key: `c_${k}`, label: k, num: true, fmt: sCell(k) }))], sRows, { sortKey: "n", sortDir: -1, maxHeight: 480, footer: sTot })])));
 
-  // ---------------- 4 · open Z+H sites by days since audit
+  // ---------------- 5 · open sites by days since audit (severity switch, D-139)
+  const s5 = sevPick(state.qhseSev5), n5 = SEV_NAME[s5];
   const buckets = f.aging_buckets, bl = buckets.map((x) => x[2]);
-  const openAll = rows.filter(openZH);
+  const openAll5 = rows.filter(openS(SEV_BITS[s5]));
   const aRow = (name, xs) => { const r = { name, n: xs.length, by: {} }; for (const b of bl) { r.by[b] = xs.filter((x) => ageOf(x) != null && bucketOf(ageOf(x), buckets) === b); r[`b_${b}`] = r.by[b].length; } return r; };
-  const aRows = clusters.map((n) => aRow(n, M.groupBy(openAll, cl)(n))).filter((r) => r.n);
-  const aTot = { ...aRow("All clusters", openAll), footer: true };
-  const aCell = (b) => (v, r) => { const xs = r.by[b]; if (!xs.length) return el("span", { class: "count", text: "·" }); return r.footer ? fmtInt(xs.length) : btn(xs, `${r.name} · open Z+H, ${b} since audit`); };
-  main.append(block(4, "Open Z+H: how long since audit", `${fmtInt(openAll.length)} sites with an open Zero Tolerance or High point · live · days since the audit`,
-    box(dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "Open Z+H sites", num: true, fmt: fmtInt }, ...bl.map((b) => ({ key: `b_${b}`, label: b, num: true, fmt: aCell(b) }))], aRows, { sortKey: "n", sortDir: -1, maxHeight: 480, footer: aTot }))));
+  const aRows = clusters.map((n) => aRow(n, M.groupBy(openAll5, cl)(n))).filter((r) => r.n);
+  const aTot = { ...aRow("All clusters", openAll5), footer: true };
+  const aCell = (b) => (v, r) => { const xs = r.by[b]; if (!xs.length) return el("span", { class: "count", text: "·" }); return r.footer ? fmtInt(xs.length) : btn(xs, `${r.name} · open ${n5}, ${b} since audit`); };
+  main.append(block(5, `Open ${n5}: how long since audit`, `${fmtInt(openAll5.length)} sites with an open ${n5} point · live · days since the audit`,
+    box([ctrl(sevSwitch("qhseSev5", s5)),
+      dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: `Open ${n5} sites`, num: true, fmt: fmtInt }, ...bl.map((b) => ({ key: `b_${b}`, label: b, num: true, fmt: aCell(b) }))], aRows, { sortKey: "n", sortDir: -1, maxHeight: 480, footer: aTot })])));
 
-  // ---------------- 6 · lists (shown below the month on month)
+  // ---------------- 8 · lists (shown below the month on month; severity switch, D-139)
+  const s8 = sevPick(state.qhseSev8), b8 = SEV_BITS[s8], n8 = SEV_NAME[s8], sevs8 = new Set(SEV_LIST[s8]);
   const which = ["sites", "pps", "ic", "ven"].includes(state.qhseList) ? state.qhseList : "sites";
   const facts = f.facts;
-  const ppRows = ppAll.filter((p) => label(f, "status", p[pc.status]) === "Open").map((p) => { const s = facts[p[pc.site]]; return {
+  const openAll8 = rows.filter(openS(b8)), icRep8 = repeat("ic", b8), venRep8 = repeat("vendor", b8);
+  const ppRows = ppAll.filter((p) => label(f, "status", p[pc.status]) === "Open" && sevs8.has(label(f, "severity", p[pc.severity]))).map((p) => { const s = facts[p[pc.site]]; return {
     sseid: s[c.sseid], cluster: cl(s), cell: label(f, "cell", s[c.cell]), lane: label(f, "lane", s[c.lane]), flag: label(f, "flag", p[pc.flag]), severity: label(f, "severity", p[pc.severity]),
     code: label(f, "code", p[pc.code]), component: label(f, "component", p[pc.component]), issue: label(f, "issue", p[pc.issue]), audited: s[c.audit_day], days: ageOf(s), ic: label(f, "ic", s[c.ic]), vendor: label(f, "vendor", s[c.vendor]) }; });
-  const repCols = (who) => [{ key: "name", label: who }, { key: "cluster", label: "Cluster" }, { key: "zt", label: "ZT sites (30 d)", num: true }, { key: "sites", label: "SSE IDs" }];
-  const listNode = which === "sites" ? projectList(list.cols, openAll.map(list.row), { searchKeys: list.cols.filter((x) => !x.num).map((x) => x.key), sortKey: "audit", sortDir: 1, filename: "qhse_open_zh_sites.csv", noun: "sites" })
+  const repCols = (who) => [{ key: "name", label: who }, { key: "cluster", label: "Cluster" }, { key: "n", label: `${n8} sites (30 d)`, num: true }, { key: "sites", label: "SSE IDs" }];
+  const listNode = which === "sites" ? projectList(list.cols, openAll8.map(list.row), { searchKeys: list.cols.filter((x) => !x.num).map((x) => x.key), sortKey: "audit", sortDir: 1, filename: `qhse_open_${s8}_sites.csv`, noun: "sites" })
     : which === "pps" ? projectList([{ key: "sseid", label: "SSE ID" }, { key: "cluster", label: "Cluster" }, { key: "cell", label: "Cell" }, { key: "lane", label: "Lane" }, { key: "flag", label: "Risk type" }, { key: "severity", label: "Severity" },
       { key: "code", label: "PP code" }, { key: "component", label: "Component" }, { key: "issue", label: "Issue" }, { key: "audited", label: "Audited", fmt: fmtDay, csv: fmtDay }, { key: "days", label: "Days open", num: true }, { key: "ic", label: "IC" }, { key: "vendor", label: "Vendor" }],
-      ppRows, { searchKeys: ["sseid", "cluster", "cell", "code", "ic", "vendor"], sortKey: "days", sortDir: -1, filename: "qhse_open_punch_points.csv", noun: "punch points" })
-    : projectList(repCols(which === "ic" ? "IC" : "Vendor"), which === "ic" ? icRep : venRep, { searchKeys: ["name", "cluster", "sites"], sortKey: "zt", sortDir: -1, filename: which === "ic" ? "qhse_repeat_ics.csv" : "qhse_repeat_vendors.csv", noun: which === "ic" ? "ICs" : "vendors" });
-  const listBlock = block(7, "Lists", "Open Z+H sites, open punch points, and ICs / vendors with 2+ ZT sites in the same cluster in the last 30 days (warning / training)",
-    el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["sites", `Open Z+H sites (${fmtInt(openAll.length)})`], ["pps", `Open punch points (${fmtInt(ppRows.length)})`], ["ic", `Repeat ICs (${icRep.length})`], ["ven", `Repeat vendors (${venRep.length})`]], which, (v) => setState({ qhseList: v }), "List")]),
+      ppRows, { searchKeys: ["sseid", "cluster", "cell", "code", "ic", "vendor"], sortKey: "days", sortDir: -1, filename: `qhse_open_${s8}_punch_points.csv`, noun: "punch points" })
+    : projectList(repCols(which === "ic" ? "IC" : "Vendor"), which === "ic" ? icRep8 : venRep8, { searchKeys: ["name", "cluster", "sites"], sortKey: "n", sortDir: -1, filename: which === "ic" ? `qhse_repeat_ics_${s8}.csv` : `qhse_repeat_vendors_${s8}.csv`, noun: which === "ic" ? "ICs" : "vendors" });
+  const listBlock = block(8, "Lists", `Open ${n8} sites, open ${n8} punch points, and ICs / vendors with 2+ ${n8} sites in the same cluster in the last 30 days (warning / training)`,
+    ctrl([segmented([["sites", `Open ${n8} sites (${fmtInt(openAll8.length)})`], ["pps", `Open punch points (${fmtInt(ppRows.length)})`], ["ic", `Repeat ICs (${icRep8.length})`], ["ven", `Repeat vendors (${venRep8.length})`]], which, (v) => setState({ qhseList: v }), "List"),
+      ...sevSwitch("qhseSev8", s8)]),
     box(listNode));
-  main.append(listBlock);  // the month on month goes in above it (D-123)
+  main.append(listBlock);  // the people table and the month on month go in above it (D-123)
 
-  // ---------------- 5 · month on month (inserted above the lists, D-123)
-  const share = (col) => (rs, r) => { const b = baseRows(rs, r); return b.length ? pct(b.filter((x) => x[col]).length, b.length) : null; };
-  const metrics = [
-  // D-126: live backlog for the people table (month on month leaves 'now' metrics out)
-    { id: "openzh", label: "Open Z+H sites (now)", src: "q", kind: "now", good: "down", value: (rs) => rs.filter(openZH).length },
-    { id: "audited", label: "Sites audited", src: "q", kind: "count", good: "up", value: (rs, r) => audited(rs, r).length, pick: audited },
-    { id: "zt", label: "% sites with ZT", src: "q", kind: "pct", good: "down", value: share(colZT), base: (rs, r) => baseRows(rs, r).length },
-    { id: "zh", label: "% sites with ZT + High", src: "q", kind: "pct", good: "down", value: share(colZH), base: (rs, r) => baseRows(rs, r).length },
-    { id: "pps", label: "Punch points raised", src: "q", kind: "count", good: "down", value: (rs, r) => audited(rs, r).reduce((s, x) => s + x[colPP], 0) },
-    { id: "close50", label: "Closure TAT P50", src: "q", kind: "days", good: "down", minBase: 15, value: (rs, r) => tatSummary(rectified(rs, r)).p50, base: (rs, r) => rectified(rs, r).length },
-    { id: "close75", label: "Closure TAT P75", src: "q", kind: "days", good: "down", minBase: 15, value: (rs, r) => tatSummary(rectified(rs, r)).p75, base: (rs, r) => rectified(rs, r).length },
-    { id: "close90", label: "Closure TAT P90", src: "q", kind: "days", good: "down", minBase: 15, value: (rs, r) => tatSummary(rectified(rs, r)).p90, base: (rs, r) => rectified(rs, r).length },
-  ];
+  // ---------------- 6 · people and 7 · month on month (each its own severity switch, D-139)
+  const share = (has) => (rs, r) => { const b = baseRows(rs, r); return b.length ? pct(b.filter(has).length, b.length) : null; };
+  const ppCnt = (bits) => (x) => { const i = ixOf(x), arr = withIC ? B.cntA : B.cntP; let n = 0; for (let k = 0; k < 4; k++) if (bits & (1 << k)) n += arr[i * 4 + k]; return n; };
+  const metricsFor = (s) => {
+    const bits = SEV_BITS[s], nm = SEV_NAME[s], has = hasS(bits), open = openS(bits), cntOf = ppCnt(bits);
+    return [
+      // D-126: live backlog for the people table (month on month leaves 'now' metrics out)
+      { id: "open", label: `Open ${nm} sites (now)`, src: "q", kind: "now", good: "down", value: (rs) => rs.filter(open).length },
+      { id: "audited", label: "Sites audited", src: "q", kind: "count", good: "up", value: (rs, r) => audited(rs, r).length, pick: audited },
+      { id: "pct", label: `% sites with ${nm}`, src: "q", kind: "pct", good: "down", value: share(has), base: (rs, r) => baseRows(rs, r).length },
+      { id: "pps", label: `${nm} punch points raised`, src: "q", kind: "count", good: "down", value: (rs, r) => audited(rs, r).reduce((t, x) => t + cntOf(x), 0) },
+      { id: "close50", label: "Closure TAT P50", src: "q", kind: "days", good: "down", minBase: 15, value: (rs, r) => tatSummary(rectified(rs, r)).p50, base: (rs, r) => rectified(rs, r).length },
+      { id: "close75", label: "Closure TAT P75", src: "q", kind: "days", good: "down", minBase: 15, value: (rs, r) => tatSummary(rectified(rs, r)).p75, base: (rs, r) => rectified(rs, r).length },
+      { id: "close90", label: "Closure TAT P90", src: "q", kind: "days", good: "down", minBase: 15, value: (rs, r) => tatSummary(rectified(rs, r)).p90, base: (rs, r) => rectified(rs, r).length },
+    ];
+  };
   const pSrc = { q: { file: f, ci: c, rows, list } };
-  main.insertBefore(block(5, "People: COM / SOH / ZOH / AD / AVP", `${ctx.curText} · ${ctx.curRange} · pick a level and a metric: leaderboard / laggerboard on that metric (counts on the change vs the same days last month, rates and TATs on their value; people with little volume left out), every metric in the table below · AD / AVP once the mapping is shared`,
-    peopleBoard(metrics, ctx, pSrc, { state, setState, page: "qhse" })), listBlock);  // D-126
-  main.insertBefore(block(6, "Month on month", "Month to date and full months, last 6 months", momTables(metrics, ctx, pSrc, { state, setState })), listBlock);
+  const s6 = sevPick(state.qhseSev6), s7 = sevPick(state.qhseSev7);
+  main.insertBefore(block(6, "People: COM / SOH / ZOH / AD / AVP", `${ctx.curText} · ${ctx.curRange} · pick a level and a metric: leaderboard / laggerboard on that metric (counts on the change vs the same days last month, rates and TATs on their value; people with little volume left out), every metric in the table below · AD / AVP once the mapping is shared`,
+    ctrl(sevSwitch("qhseSev6", s6)), peopleBoard(metricsFor(s6), ctx, pSrc, { state, setState, page: "qhse" })), listBlock);  // D-126
+  main.insertBefore(block(7, "Month on month", `Full months and month to date, last 6 months · ${SEV_NAME[s7]} punch points`,
+    ctrl(sevSwitch("qhseSev7", s7)), momTables(metricsFor(s7), ctx, pSrc, { state, setState, lane: false, fullFirst: true })), listBlock);
 }

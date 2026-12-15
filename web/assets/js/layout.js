@@ -262,7 +262,9 @@ function laneScope(sources, lane) {
 
 /**
  * Month on month: MTD table + full-month table (D-94). opts = { state, setState } adds the lane switch on top (D-118, shared
- * state `momLane`). A rate or TAT cell that rests on fewer than minBase projects (default 20) is greyed, its count in the tooltip.
+ * state `momLane`) and (D-139) a State -> Cluster filter row that narrows only these two tables (saved per page, key
+ * `mom:<page>` or opts.filterKey). opts.lane = false: no lane switch; opts.fullFirst: the full-month table above the MTD one.
+ * A rate or TAT cell that rests on fewer than minBase projects (default 20) is greyed, its count in the tooltip.
  */
 export function momTables(metrics, ctx, sourcesIn, opts = {}) {
   return later("mom", () => momTables_(metrics, ctx, sourcesIn, opts));
@@ -302,11 +304,18 @@ function later(kind, build) {
 // D-133: any block's slow body can use the same step (HOTO -> Installation blocks 3-10)
 export const deferred = later;
 
-function momTables_(metrics, ctx, sourcesIn, opts = {}) {
+function momTables_(metrics, ctx, sourcesAll, opts = {}) {
   const rows = metrics.filter((m) => m.kind !== "now" && m.mom !== false);
-  const withLane = typeof opts.setState === "function";
+  const canSet = typeof opts.setState === "function";
+  // D-139: State -> Cluster filter row on every page's month on month (options from the first source that has both dims)
+  const hasGeo = (s) => s && s.ci && s.ci.region != null && s.ci.cluster != null;
+  const prim = canSet ? Object.values(sourcesAll).find(hasGeo) : null;
+  const bf = prim ? blockFilters(opts.state || {}, opts.setState, opts.filterKey || `mom:${location.hash.split("?")[0].replace(/^#\/?/, "") || "home"}`,
+    { dims: prim.file.dims, ci: prim.ci }, prim.rows, { dims: [["region", "State"], ["cluster", "Cluster"]], title: "Filters" }) : null;
+  const sourcesIn = bf && bf.note ? Object.fromEntries(Object.entries(sourcesAll).map(([k, s]) => [k, hasGeo(s) ? { ...s, rows: s.rows.filter(bf.keepIn(s.file, s.ci)) } : s])) : sourcesAll;
+  const withLane = canSet && opts.lane !== false;
   const { lanes, cur: lane, sources } = withLane ? laneScope(sourcesIn, opts.state ? opts.state.momLane : "all") : { lanes: [], cur: "all", sources: sourcesIn };
-  const laneNote = lane === "all" ? "" : ` · ${lane} lane only`;
+  const laneNote = (lane === "all" ? "" : ` · ${lane} lane only`) + (bf ? bf.note : "");
   const cell = (m, s, range, cls = "num") => {
     const v = val(m, s, range);
     const n = v != null && m.base && (m.kind === "pct" || m.kind === "days") ? m.base(s.rows, range) : null;
@@ -318,6 +327,7 @@ function momTables_(metrics, ctx, sourcesIn, opts = {}) {
     [fmtKind(m.kind, v), sh != null ? el("small", { class: "mom-share", text: ` · ${Math.round(sh)}%` }) : null]);
   };
   const out = [];
+  if (bf) out.push(bf.node);
   if (withLane && lanes.length > 1) {
     out.push(el("div", { class: "mom-lane" }, [
       segmented([["all", "All lanes"], ...lanes.map((l) => [l, l])], lane, (v) => opts.setState({ momLane: v }), "Lane"),
@@ -352,8 +362,11 @@ function momTables_(metrics, ctx, sourcesIn, opts = {}) {
       ...ctx.cols.map((c) => cell(m, s, c.range)),
       cell(m, s, ctx.cur, "num cur"), changeCell]);
   });
-  out.push(card("Full month, month on month", (ctx.live ? `Last 6 full months · ${ctx.label} so far, as a share of last month (counts) or vs last month (rates, TATs)` : "Last 6 full months") + laneNote,
-    el("div", { class: "table-wrap" }, el("table", { class: "data mom" }, [el("thead", {}, head), el("tbody", {}, body)]))));
+  const fullCard = card("Full month, month on month", (ctx.live ? `Last 6 full months · ${ctx.label} so far, as a share of last month (counts) or vs last month (rates, TATs)` : "Last 6 full months") + laneNote,
+    el("div", { class: "table-wrap" }, el("table", { class: "data mom" }, [el("thead", {}, head), el("tbody", {}, body)])));
+  // D-139: opts.fullFirst puts the full-month table above the MTD one (QHSE)
+  const mtdAt = out.findIndex((n) => n.classList && n.classList.contains("card"));
+  if (opts.fullFirst && mtdAt >= 0) out.splice(mtdAt, 0, fullCard); else out.push(fullCard);
   return el("div", { class: "stack" }, out);
 }
 export const momTable = momTables;  // old name kept for pages not yet moved
@@ -654,7 +667,7 @@ export function block(n, title, sub, ...children) {
  * 40-60% mid, 60%+ strong (open stages run ~27% past P90 India-wide, so the bands pick out the worst cells); cells under
  * 5 projects stay unshaded. Click a cell, a row total or a column total for its projects.
  */
-export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell, corner = "Cluster", what = "projects", colLabel = (c) => c, colGroups = null, lateWord = "past P90", expand = null }) {
+export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell, corner = "Cluster", what = "projects", colLabel = (c) => c, colGroups = null, lateWord = "past P90", expand = null, extra = [] }) {
   const count = new Map();
   for (const x of items) count.set(stageOf(x), (count.get(stageOf(x)) || 0) + 1);
   const stages = [...order.filter((s) => count.has(s)), ...[...count.keys()].filter((s) => !order.includes(s)).sort((a, b) => count.get(b) - count.get(a))];
@@ -664,6 +677,15 @@ export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell,
     .sort((a, b) => b.late - a.late || b.xs.length - a.xs.length || String(a.g).localeCompare(String(b.g)));
   const tint = (n, l) => (!n ? "zero" : n < 5 || l / n < 0.2 ? "" : l / n >= 0.6 ? "t3" : l / n >= 0.4 ? "t2" : "t1");
   const pctTxt = (n, l) => (n ? `${Math.round((100 * l) / n)}%` : "–");
+  // D-138: extra columns after "All stages", each { label, tip, of(xs) -> { text, sub, items } } (e.g. the share still on paperwork)
+  const extraTd = (e, xs, rowName) => {
+    const v = xs.length ? e.of(xs) : null;
+    if (!v) return el("td", { class: "sm zero", text: "–" });
+    const open = v.items && v.items.length ? () => onCell(v.items, `${rowName} · ${e.label}`) : null;
+    return el("td", { class: "sm", tabindex: open ? "0" : null, role: open ? "button" : null, "data-tip": `${rowName} · ${e.label}\n${v.sub}${open ? "\nClick for the list" : ""}`,
+      onclick: open, onkeydown: open ? (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } } : null },
+    [el("span", { class: "sm-l", text: v.text }), el("span", { class: "sm-late", text: v.sub })]);
+  };
   const cellTd = (xs, rowName, colName, extra = "") => {
     const n = xs.length, l = xs.filter(late).length;
     if (!n) return el("td", { class: `sm zero${extra}`, text: "·" });
@@ -706,7 +728,7 @@ export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell,
           el("button", { type: "button", class: "grp-toggle", "aria-expanded": String(openSet.has(g.name)), onclick: () => { if (openSet.has(g.name)) openSet.delete(g.name); else openSet.add(g.name); draw(); } },
             [el("span", { class: "grp-caret", text: openSet.has(g.name) ? "▾" : "▸" }), `${g.name} · ${fmtInt(n)}`])]));
       }
-      r1.push(el("th", { class: "num", rowspan: "2", text: "All stages" }));
+      r1.push(el("th", { class: "num", rowspan: "2", text: "All stages" }), ...extra.map((e) => el("th", { class: "num", rowspan: "2", text: e.label, "data-tip": e.tip || null })));
       head.push(el("tr", {}, r1), el("tr", {}, cols.map((c) => el("th", { class: `num${c.first ? " grp-first" : ""}`, text: c.label, "data-tip": c.tip }))));
     } else {
       const th = (c) => (c.toggle
@@ -714,19 +736,19 @@ export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell,
 Click to ${openSet.has(c.toggle) ? "fold" : "show"} its parts` }, el("button", { type: "button", class: "grp-toggle", "aria-expanded": String(openSet.has(c.toggle)),
           onclick: () => { if (openSet.has(c.toggle)) openSet.delete(c.toggle); else openSet.add(c.toggle); draw(); } }, [el("span", { class: "grp-caret", text: openSet.has(c.toggle) ? "▾" : "▸" }), c.label]))
         : el("th", { class: `num${c.sub ? " sub-col" : ""}`, text: c.label, "data-tip": c.tip }));
-      head.push(el("tr", {}, [el("th", { class: "sticky", text: corner }), ...cols.map(th), el("th", { class: "num", text: "All stages" })]));
+      head.push(el("tr", {}, [el("th", { class: "sticky", text: corner }), ...cols.map(th), el("th", { class: "num", text: "All stages" }), ...extra.map((e) => el("th", { class: "num", text: e.label, "data-tip": e.tip || null }))]));
     }
     // D-125: fixed column widths (names 190px, every other column 96px; extra room spread evenly)
-    table.append(el("colgroup", {}, [el("col", { style: { width: "190px" } }), ...cols.map(() => el("col", { style: { width: "96px" } })), el("col", { style: { width: "96px" } })]));
+    table.append(el("colgroup", {}, [el("col", { style: { width: "190px" } }), ...cols.map(() => el("col", { style: { width: "96px" } })), el("col", { style: { width: "96px" } }), ...extra.map(() => el("col", { style: { width: "96px" } }))]));
     table.append(el("thead", {}, head));
     const tb = el("tbody");
     const colTitle = (c) => (c.total ? c.group : c.tip);
     for (const r of rowsG) {
       tb.append(el("tr", {}, [el("td", { class: "sticky", text: r.g }), ...cols.map((c) => cellTd(r.xs.filter(pick(c)), r.g, colTitle(c), `${c.first && gdefs ? " grp-first" : ""}${c.sub ? " sub-col" : ""}`)),
-        cellTd(r.xs, `${r.g} · all stages`)]));
+        cellTd(r.xs, `${r.g} · all stages`), ...extra.map((e) => extraTd(e, r.xs, r.g))]));
     }
     tb.append(el("tr", { class: "total-row" }, [el("td", { class: "sticky", text: "All" }), ...cols.map((c) => cellTd(items.filter(pick(c)), "All", colTitle(c), `${c.first && gdefs ? " grp-first" : ""}${c.sub ? " sub-col" : ""}`)),
-      cellTd(items, "All · all stages")]));
+      cellTd(items, "All · all stages"), ...extra.map((e) => extraTd(e, items, "All"))]));
     table.append(tb);
     holder.replaceChildren(table);
   };

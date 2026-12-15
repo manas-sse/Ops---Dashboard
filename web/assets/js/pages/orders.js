@@ -246,9 +246,7 @@ export function render(main, { data, state, setState, ctx }) {
   const pSrc = { o: { file: f, ci: c, rows, list } };
   main.insertBefore(block(7, "People: COM / SOH / ZOH / AD / AVP", `${ctx.curText} · ${ctx.curRange} · pick a level and a metric: leaderboard / laggerboard on that metric (counts on the change vs the same days last month, rates and TATs on their value; people with little volume left out), every metric in the table below · AD / AVP once the mapping is shared`,
     peopleBoard(metrics, ctx, pSrc, { state, setState, page: "order" })), listBlock);  // D-126
-  // D-132: the month on month has its own State -> Cluster filter row (the rest of the page is not affected)
-  const bfMom = blockFilters(state, setState, "orderMom", f, rows, { dims: [["region", "State"], ["cluster", "Cluster"]], title: "Month on month" });
-  const momSrc = bfMom.note ? { o: { ...pSrc.o, rows: rows.filter(bfMom.keep) } } : pSrc;
-  main.insertBefore(block(8, "Month on month", `Month to date and full months · orders by order date, HOTOs and TATs by the date the step finished · welcome calls from Jun 2026${bfMom.note}`,
-    bfMom.node, momTables(metrics, ctx, momSrc, { state, setState })), listBlock);
+  // D-132 / D-139: the State -> Cluster filter row now comes with every month on month (same saved choice, key orderMom)
+  main.insertBefore(block(8, "Month on month", "Month to date and full months · orders by order date, HOTOs and TATs by the date the step finished · welcome calls from Jun 2026",
+    momTables(metrics, ctx, pSrc, { state, setState, filterKey: "orderMom" })), listBlock);
 }

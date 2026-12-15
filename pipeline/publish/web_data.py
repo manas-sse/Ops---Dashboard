@@ -195,8 +195,8 @@ def publish_qhse(today: date, since: date) -> dict:
     D = Dict()
     cols = ["sseid", "region", "cluster", "cell", "lane", "payment_lane", "com", "soh", "zoh", "ic", "vendor", "inspection", "state",
             "install_day", "audit_day", "rect_day", "revisit_day", "closure_tat", "n_pp", "n_open", "zt", "zh",
-            "open_mech", "open_nonmech", "open_lm", "n_pp_all", "zt_all", "zh_all"]
-    pp_cols = ["site", "code", "severity", "status", "flag", "component", "issue", "source"]
+            "open_mech", "open_nonmech", "open_lm", "n_pp_all", "zt_all", "zh_all", "ic_audit_day", "be_audit_day", "audit_req"]  # D-139
+    pp_cols = ["site", "code", "severity", "status", "flag", "component", "issue", "source", "aud"]  # aud: 1 physical, 2 IC fail, 4 backend No
     facts, pp_rows = [], []
     for s in sites:
         i = len(facts)
@@ -206,10 +206,11 @@ def publish_qhse(today: date, since: date) -> dict:
                       day(s["installed_on"]), day(s["audited_on"]), day(s["rectified_on"]), day(s["revisited_on"]), s["closure_tat"],
                       s["n_pp"], s["n_open"], 1 if s["has_zt"] else 0, 1 if s["has_zh"] else 0,
                       s["open_mech"], s["open_nonmech"], s["open_lm"],
-                      s["n_pp_all"], 1 if s["has_zt_all"] else 0, 1 if s["has_zh_all"] else 0])
+                      s["n_pp_all"], 1 if s["has_zt_all"] else 0, 1 if s["has_zh_all"] else 0,
+                      day(s["ic_audited_on"]), day(s["backend_audited_on"]), D("audit_req", s["audit_required"])])
         for pp in s["pps"]:
             pp_rows.append([i, D("code", pp["code"]), D("severity", pp["severity"]), D("status", pp["status"]), D("flag", pp["flag"]),
-                            D("component", pp["component"]), D("issue", pp["issue"]), D("source", pp["source"])])
+                            D("component", pp["component"]), D("issue", pp["issue"]), D("source", pp["source"]), pp["aud"]])
     size = write("qhse.json", {"section": "qhse", "extracted_at": extracted_at, "dims": D.values, "cols": cols, "facts": facts,
                                "pp_cols": pp_cols, "pps": pp_rows,
                                "aging_buckets": [[lo, hi, label] for lo, hi, label in qhse.OPEN_AGING], "data_quality": dq})

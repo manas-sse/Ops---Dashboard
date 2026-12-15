@@ -2,6 +2,7 @@
 -- Used by pipeline/jobs/qhse.py and pipeline/tools/reconcile_qhse.py (docs/reconciliation/qhse.md, D-71). No customer fields.
 -- A PP = a qhse_checklist item answered "No" (physical audit), OR an IC-audit item that failed (IC said Fail / backend said No).
 -- Grain: one row per (sseid, field code) from either side (FULL OUTER JOIN, as in Q-5424).
+-- D-139: ic_fail / backend_no say which audit raised it (with source = physical, the QHSE dashboard's audit-type switch).
 WITH qa AS (
   SELECT qc.checklist_sseid AS sseid, qc.checklist_field_code AS code, qc.checklist_field_severity AS severity,
          qc.checklist_priority AS priority, qc.checklist_rectification_status AS pp_status, qc.checklist_opted_for AS opted_for,
@@ -24,7 +25,9 @@ SELECT COALESCE(qa.sseid, ia.sseid)         AS sseid,
        qa.pp_status,
        COALESCE(qa.component, ia.component) AS component,
        COALESCE(qa.issue, ia.issue)         AS issue,
-       CASE WHEN qa.sseid IS NOT NULL AND qa.opted_for = 'No' THEN 'physical' ELSE 'ic_only' END AS source
+       CASE WHEN qa.sseid IS NOT NULL AND qa.opted_for = 'No' THEN 'physical' ELSE 'ic_only' END AS source,
+       CASE WHEN ia.ic_response = 'Fail' THEN 1 ELSE 0 END AS ic_fail,
+       CASE WHEN ia.backend_response = 'No' THEN 1 ELSE 0 END AS backend_no
 FROM qa
 FULL OUTER JOIN ia ON ia.sseid = qa.sseid AND ia.code = qa.code
 WHERE (qa.opted_for = 'No' OR ia.ic_response = 'Fail' OR ia.backend_response = 'No')

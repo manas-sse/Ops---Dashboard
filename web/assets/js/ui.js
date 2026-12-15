@@ -99,7 +99,8 @@ export function attentionCard(title, sub, rows, emptyText = "Nothing to flag for
 // a column's fmt may return text or a DOM node (e.g. an in-cell progress bar)
 function cell(c, r) {
   const v = c.fmt ? c.fmt(r[c.key], r) : (r[c.key] ?? "");
-  return v instanceof Node ? el("td", { class: c.num ? "num" : null }, v) : el("td", { class: c.num ? "num" : null, text: v });
+  const cls = [c.num ? "num" : "", c.cls || ""].join(" ").trim() || null;  // D-138: c.cls marks a column (e.g. the first of a group)
+  return v instanceof Node ? el("td", { class: cls }, v) : el("td", { class: cls, text: v });
 }
 
 export function dataTable(columns, rows, opts = {}) {
@@ -110,9 +111,11 @@ export function dataTable(columns, rows, opts = {}) {
   table.append(thead, tbody);
   wrap.append(table);
   const limit = opts.limit || 500;
+  // D-139: opts.groups = [{label, span, cls, tip}] draws a group row above the column labels (it scrolls away; the labels stay)
+  const grpRow = () => (opts.groups ? [el("tr", { class: "grp-row" }, opts.groups.map((g) => el("th", { colspan: String(g.span), class: g.cls || null, "data-tip": g.tip || null, text: g.label })))] : []);
   function render() {
-    thead.replaceChildren(el("tr", {}, columns.map((c) => el("th", {
-      class: `${c.num ? "num " : ""}${opts.noSort ? "" : "sortable"}`, "data-tip": c.tip || null, style: c.width ? { width: `${c.width}px` } : null,  // D-135: a wider column when asked
+    thead.replaceChildren(...grpRow(), el("tr", {}, columns.map((c) => el("th", {
+      class: `${c.num ? "num " : ""}${c.cls ? `${c.cls} ` : ""}${opts.noSort ? "" : "sortable"}`, "data-tip": c.tip || null, style: c.width ? { width: `${c.width}px` } : null,  // D-135: a wider column when asked
       onclick: opts.noSort ? null : () => { state.dir = state.key === c.key ? -state.dir : (c.num ? -1 : 1); state.key = c.key; render(); },
     }, [...caps(c.label), state.key === c.key ? (state.dir > 0 ? " ▲" : " ▼") : null]))));
     let data = rows;
