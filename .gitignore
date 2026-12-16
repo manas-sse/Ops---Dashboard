@@ -39,6 +39,7 @@ docs/
 CONTEXT.md
 CLAUDE.md
 CHANGELOG.md
+HANDOVER.md
 sql/metabase/
 sql/exploration/
 config/template/
