@@ -116,7 +116,7 @@ export function bucketOf(days, buckets) {
 
 /**
  * Plan view for the Base / Aggressive switch (D-110). Pages read the install plan from base_* fields; in aggressive mode
- * those fields carry the aggressive numbers and aggr_* carry the base ones ("the other plan"). The plan has no aggressive
+ * those fields carry the aggressive numbers and aggr_total / aggr_cum carry the base ones ("the other plan"). The plan has no aggressive
  * M0 / M1 / M2+ daily curves, so the base curves are scaled by aggressive / base for each bucket.
  */
 export function planView(plan, mode) {

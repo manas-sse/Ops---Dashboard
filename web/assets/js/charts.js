@@ -1,5 +1,6 @@
 // Chart.js wrappers that follow the dataviz specs: 2px lines, >=8px markers with a surface ring,
-// bars <=24px with a 4px rounded data-end, hairline recessive grid, one y-axis, legend for >=2 series,
+// bars up to 24-30px (4px rounded end on unstacked bars), hairline recessive grid, one y-axis except barLinesChart
+// (right axis, D-139), legend for >=2 series,
 // index tooltip (crosshair) on lines. Colours come from CSS variables, so light / dark both work.
 import { el, dataTable } from "./ui.js";
 
@@ -125,7 +126,8 @@ export function barChart(labels, series, { yFormat = (v) => v, height = 260, hor
   return box;
 }
 
-/** Actual vs target (D-110): bars for the actual, a dashed line for the target (one y-axis). */
+/** Bars for one series plus an optional dashed line for a second on the same axis: a target (MOP / install plan, D-110)
+ *  or a related flow (raised vs closed, orders vs HOTO). */
 export function comboChart(labels, bar, line, { yFormat = (v) => v, height = 280 } = {}) {
   const canvas = el("canvas", { role: "img", "aria-label": `${bar.label} vs ${line ? line.label : ""}` });
   const box = el("div", { class: "chart-box", style: `height:${height}px` }, canvas);

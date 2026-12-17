@@ -1,12 +1,10 @@
-// Month-based page layout (D-81), shared by every page:
-//   1. this month at a glance (MTD vs same days last month, and last month's full total)
-//   2. month-on-month table (6 full months + this month + same days last month + change)
-//   3. leaderboard / laggerboard by City / COM / SOH / ZOH for one chosen metric
-//   4. full ranking table for that level (all rows, sortable, CSV)
-//   5. details, folded away
+// Shared page blocks (D-81, reworked in D-94 / D-110): month context, Month on month tables (MTD + full months, lane switch,
+// State / Cluster filter row), People table (leaderboard / laggerboard + full table by COM / SOH / ZOH / AD / AVP), cluster x
+// stage matrix, block filter rows, tier tables, list / panel drawers and deferred() for slow bodies. Pages pick what they need.
+// Some older helpers here are no longer used by any page (glance, pace, drill, foldTable, the momTable alias).
 // A page declares its metrics once; all blocks read the same definitions, so numbers can't disagree between blocks.
 //
-// Metric: { id, label, src, kind: 'count'|'pct'|'days'|'now', good: 'up'|'down',
+// Metric: { id, label, src, kind: 'count'|'pct'|'days'|'now'|'num' (2 decimals)|'calls' (calls per order), good: 'up'|'down',
 //           value(rows, range) -> number|null, base?(rows, range) -> sample size, minBase?, kpi?, mom?, rank?, foot? }
 // Sources: { [src]: { file, ci, rows } }  (rows already filtered by the global filters)
 import { el, card, segmented, metricCard, dataTable, downloadCSV, projectList, caps, facetMenu } from "./ui.js";
@@ -42,7 +40,7 @@ export function monthOptions(meta) {
 /** The month a visit opens on: the month of the last complete day (D-97). */
 export const defaultMonth = (meta) => monthKey(meta.as_of_day - 1);
 
-// D-97: month to date runs to YESTERDAY (complete days); today's partial day is shown apart (ctx.today).
+// D-97: month to date runs to YESTERDAY (complete days); today's partial day is left out (ctx.today holds its range; no page shows it now).
 export function monthContext(meta, key) {
   const asOf = meta.as_of_day, last = asOf - 1;
   const [a, b] = monthBounds(key);
@@ -65,7 +63,7 @@ export function monthContext(meta, key) {
     curText: live ? `${monthLabel(key)} MTD` : monthLabel(key),
     prevText: live ? `${monthLabel(prevKey)} MTD` : monthLabel(prevKey),
     curRange: rangeText(cur), prevRange: rangeText(prevSame),
-    sub: live ? `${monthLabel(key)} · ${rangeText(cur)} (day ${dayN} of ${days}, complete days) · vs ${rangeText(prevSame)} · today counted apart`
+    sub: live ? `${monthLabel(key)} · ${rangeText(cur)} (day ${dayN} of ${days}, complete days) · vs ${rangeText(prevSame)} · today not counted yet`
               : `${monthLabel(key)} · full month · vs ${monthLabel(prevKey)}`,
   };
 }
@@ -111,7 +109,7 @@ let listEl = null;
 // D-130: opening the drawer adds a step to the browser history, so the browser's Back (mouse back button, swipe, Alt+←) closes the
 // drawer instead of leaving the page. ✕, Escape and a click outside take that step back off again.
 let listStep = false;
-/** Opens the side drawer with the projects behind a number: {title, sub, cols, rows, filename}. */
+/** Builds the shared side drawer, its scrim and the Escape / Back / page-change listeners, once. */
 function ensureListEl() {
   if (!listEl) {
     listEl = el("aside", { class: "drawer list-drawer", "aria-hidden": "true" });
@@ -220,7 +218,7 @@ export function glance(metrics, ctx, sources, opts = {}) {
   }));
 }
 
-/** Number opens the project list; the rest of the card goes to the page (Overview). */
+/** Number opens the project list; with onPage, the rest of the card links to a page (Yesterday tiles use the list only). */
 export function wire(node, onList, onPage) {
   const v = node.querySelector(".m-value");
   if (onList && v) {
@@ -301,7 +299,7 @@ function later(kind, build) {
   if (laterQueue.length === 1) requestAnimationFrame(() => setTimeout(runLater, 0));
   return box;
 }
-// D-133: any block's slow body can use the same step (HOTO -> Installation blocks 3-10)
+// D-133: any block's slow body can use the same step (HOTO -> Installation blocks 3-10, Install -> Commissioning blocks 2, 5, 8)
 export const deferred = later;
 
 function momTables_(metrics, ctx, sourcesAll, opts = {}) {
@@ -369,7 +367,7 @@ function momTables_(metrics, ctx, sourcesAll, opts = {}) {
   if (opts.fullFirst && mtdAt >= 0) out.splice(mtdAt, 0, fullCard); else out.push(fullCard);
   return el("div", { class: "stack" }, out);
 }
-export const momTable = momTables;  // old name kept for pages not yet moved
+export const momTable = momTables;  // old name; no page uses it now
 
 // ---------------------------------------------------------------- needs action: exception cards (D-94, D-99)
 // defs: [{label, value, valueText?, tone:'bad'|'warn'|'ok', rule, sub?, onClick?}]
@@ -481,7 +479,7 @@ function groupRows_(src, dim) {
   return g;
 }
 
-/** One row per group: value now, value same days last month, change, sample size; null when below the minimum sample. */
+/** One row per group: value now, value same days last month, change, sample size; groups below the minimum sample are left out. */
 function scoreGroups(m, ctx, sources, dim) {
   const src = sources[m.src];
   const out = [];
@@ -497,7 +495,7 @@ function scoreGroups(m, ctx, sources, dim) {
     const min = m.minBase ?? (m.kind === "count" ? 10 : 20);
     if (v == null || base < min) continue;
     const d = delta(v, p, deltaKind(m.kind), m.good);
-    // counts rank on change vs same days last month (a big city isn't "leading" just because it's big); rates on their value
+    // counts rank on change vs same days last month (a big COM / SOH isn't "leading" just because it's big); rates on their value
     const score = m.kind === "count" ? (p ? (100 * (v - p)) / p : null) : v;
     if (score == null) continue;
     out.push({ name, v, p, d, base, score, vol: m.volume ? m.volume(rows, ctx.cur) : null });
@@ -545,7 +543,8 @@ export function rankings(metrics, ctx, sources, { level, metricId, onLevel, onMe
       el("div", { class: "card board good" }, [el("div", { class: "board-head", text: `Leaderboard · top 5 ${dimLabel}` }), boardList(leaders, m, "good")]),
       el("div", { class: "card board bad" }, [el("div", { class: "board-head", text: `Laggerboard · bottom 5 ${dimLabel}` }), boardList(laggers, m, "bad")]),
     ]);
-  // the table shows every metric, also ones kept out of the ranking dropdown (rank: false, e.g. lane shares with no good / bad side)
+  // the table shows every period metric except table: false ones, including rank: false ones kept out of the dropdown (e.g.
+  // lane shares with no good / bad side); live counts only when rankable
   return el("div", {}, [controls, boards, rankTable(metrics.filter((x) => x.table !== false && x.kind !== "now" || (x.kind === "now" && x.rank !== false)), ctx, sources, dim, dimLabel, page)]);
 }
 
@@ -568,11 +567,11 @@ function rankTable(metrics, ctx, sources, dim, dimLabel, page) {
   }
   const rows = [...byName.values()];
   const cols = [{ key: "name", label: dimLabel }];
-  // D-135: at SOH level, the cells their projects sit in (main cell + how many more), every cell on hover
+  // D-135: at SOH level, the cells their projects sit in (main cell + how many more), the top 12 on hover, all in the CSV
   const cells = dim === "soh" ? sohCells(metrics, ctx, sources) : null;
   if (cells) {
     for (const r of rows) { const c = cells.byName.get(r.name); r.cells = c ? c.text : "–"; r.cellTip = c ? c.tip : ""; r.cellAll = c ? c.all : ""; }
-    cols.push({ key: "cells", label: "Cells", tip: `Cells of the SOH's ${cells.what} since ${cells.since} (other data on the page when there are none): the main cell, then +N = more cells holding 5% or more of them; hover for every cell`,
+    cols.push({ key: "cells", label: "Cells", tip: `Cells of the SOH's ${cells.what} since ${cells.since} (other data on the page when there are none): the main cell, then +N = more cells holding 5% or more of them; hover for the top 12 cells, Export CSV for all`,
       width: 190, fmt: (v, r) => el("span", { "data-tip": r.cellTip, text: v }), csv: (v, r) => r.cellAll });
   }
   for (const m of metrics) {
@@ -662,8 +661,9 @@ export function block(n, title, sub, ...children) {
 
 // ---------------------------------------------------------------- cluster x stage (D-105)
 /**
- * Rows = clusters (worst first: most projects past P90), columns = stages in `order` (any other value goes last, biggest first).
- * Each cell: project count, and below it how many are past P90 (`late(x)`); shaded by the share past P90: 20-40% light,
+ * Rows = groupOf (clusters by default, or states; worst first: most late), columns = stages in `order` (any other value goes
+ * last, biggest first). Each cell: how many are late (`late(x)`, worded by `lateWord`, the stuck rule) in big, and below it
+ * 'of N · share late' (D-125); shaded by the share late: 20-40% light,
  * 40-60% mid, 60%+ strong (open stages run ~27% past P90 India-wide, so the bands pick out the worst cells); cells under
  * 5 projects stay unshaded. Click a cell, a row total or a column total for its projects.
  */
@@ -807,8 +807,8 @@ export const BLOCK_DIMS = [["region", "State"], ["cluster", "Cluster"], ["paymen
 /**
  * A row of tick lists that narrows only the blocks that use it (e.g. Order → HOTO table 1 and graph 2), inside the top-bar filters.
  * State → Cluster → Payment mode, multi-select; each list shows only values that fit the lists to its left (clusters of the states
- * ticked). The choice applies when the last open list closes, and is remembered per page (state.blockFilters[key]).
- * Returns { node, keep(row), note } where note describes the choice for subtitles.
+ * ticked). The choice applies when the last open list closes, and is remembered per key (state.blockFilters[key]; a page can have several).
+ * Returns { node, keep(row), keepIn(file, ci), note, has(dim) } where note describes the choice for subtitles.
  */
 export function blockFilters(state, setState, key, file, rows, { dims = BLOCK_DIMS, title = "Filters" } = {}) {
   const ci = file.ci;
@@ -881,7 +881,7 @@ export function tierTable({ rows, cols, totalOf, sumParts = () => [], tier = "al
 // ---------------------------------------------------------------- folded cluster table (D-110 / D-111)
 /**
  * One collapsible group of a cluster table: a <details> with a summary line (title, cluster count, summary parts) and a
- * sortable table with a pinned subtotal. Used by the V3 pages (BAU / Expansion, or the plan's groups).
+ * sortable table with a pinned subtotal. Not used since D-116 (tierTable replaced the BAU / Expansion and plan-group folds).
  */
 export function foldTable(title, rows, cols, total, sumParts = [], { open = true, sortKey = null, sortDir = -1, note = "" } = {}) {
   return el("details", { class: "cl-group", open }, [

@@ -6,7 +6,7 @@
 //  2. Trend: RFD (bars) vs NBFC HOTOs (dashed), month / week / day.
 //  3. Where they wait: cluster x lender step, or EMI-team tag (with the sub-reasons).
 //  4. Lenders: volumes, HOTO -> RFD and the steps in between (approval -> e-NACH -> RFD -> disbursed).
-//  5. Month on month.  6. Waiting list.
+//  5. People.  6. Month on month.  7. Waiting list.
 import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, matcher, monthBounds, monthLabel, monthKey, fmtDay } from "../data.js";
 import { fmtInt, tatSummary } from "../stats.js";
@@ -68,12 +68,12 @@ export function render(main, { data, state, setState, ctx }) {
   const cols = [
     { key: "name", label: "Cluster" },
     { key: "nH", label: "NBFC HOTOs MTD", num: true, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.h, `${r.name} · NBFC HOTOs ${ctx.curText}`)) },
-    { key: "nR", label: "Payment ready MTD", num: true, tip: "Lender RFD when recorded, else OMS task E004A (D-84)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.r, `${r.name} · payment ready ${ctx.curText}`)) },
+    { key: "nR", label: "Payment ready MTD", num: true, tip: "Lender RFD when recorded, else OMS task E004A / E004 (D-84)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.r, `${r.name} · payment ready ${ctx.curText}`)) },
     { key: "dl", label: "vs LMTD", num: true, fmt: (v, r) => { const d = M.delta(r.nR, r.lm, "count", "up"); return d ? el("span", { class: `delta ${d.tone}`, "data-tip": `LMTD ${fmtInt(r.lm)}`, text: `${d.arrow} ${d.text}` }) : "–"; } },
     { key: "p50", label: "HOTO → RFD P50", num: true, tip: "Projects made payment ready this month: days from HOTO", fmt: dTxt },
     { key: "p75", label: "P75", num: true, fmt: dTxt },
     { key: "p90", label: "P90", num: true, fmt: dTxt },
-    { key: "nW", label: "Waiting for RFD", num: true, tip: "Active, HOTO done, not payment ready, not installed (live)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.w, `${r.name} · waiting for RFD`)) },
+    { key: "nW", label: "Waiting for RFD", num: true, tip: "Active (or + on-hold, switch in block 3), HOTO done, not payment ready, not installed (live)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.w, `${r.name} · waiting for RFD`)) },
     { key: "nL", label: `Past ${R}`, num: true, tip: `Waiting more than ${dTxt(limit)} since HOTO (${R} of HOTO → RFD, India, last 6 months)`, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.lt, `${r.name} · waiting past ${R}`)) },
     { key: "pL", label: "Share late", num: true, fmt: (v, r) => { const p = r.nW ? (100 * r.nL) / r.nW : null; return p == null ? "–" : el("span", { class: `pill ${tone(p)}`, text: pctTxt(p) }); } },
     { key: "nD", label: "Disbursed MTD", num: true, tip: "Lender disbursal this month (EMI portal, from Jun 2026)", fmt: (v, r) => (v == null ? "–" : r.footer ? fmtInt(v) : btn(r.d, `${r.name} · disbursed ${ctx.curText}`)) },
@@ -86,7 +86,7 @@ export function render(main, { data, state, setState, ctx }) {
   const sumParts = (t) => [el("span", {}, ["Payment ready ", el("b", { text: fmtInt(t.nR) })]), el("span", {}, ["Waiting ", el("b", { text: fmtInt(t.nW) })]),
     el("span", { class: `pill ${tone(t.nW ? (100 * t.nL) / t.nW : null)}`, text: `${pctTxt(t.nW ? (100 * t.nL) / t.nW : null)} late` })];
   const allT = totalOf(cRows, "All clusters");
-  main.append(block(1, "NBFC cases by cluster", `${ctx.curText} · ${ctx.curRange} · payment ready = lender RFD, else OMS E004A · waiting live · click a count for its projects`,
+  main.append(block(1, "NBFC cases by cluster", `${ctx.curText} · ${ctx.curRange} · payment ready = lender RFD, else OMS E004A / E004 · waiting live · click a count for its projects`,
     el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nH)} NBFC HOTOs · ${fmtInt(allT.nR)} made payment ready · HOTO → RFD P50 ${dTxt(allT.p50)}, P90 ${dTxt(allT.p90)} · ${fmtInt(allT.nW)} waiting, ${fmtInt(allT.nL)} past ${dTxt(limit)} (${R}, India)` }),
     tierTable({ rows: cRows, cols, totalOf, sumParts, tier: state.tier, onTier: (v) => setState({ tier: v }), sortKey: "nW", sortDir: -1 })));
 
@@ -148,7 +148,7 @@ export function render(main, { data, state, setState, ctx }) {
       { key: "nW", label: "Waiting for RFD", num: true, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.w, `${r.name} · waiting for RFD`)) },
       { key: "nL", label: `Past ${R}`, num: true, fmt: fmtInt }], lRows, { sortKey: "nH", sortDir: -1, maxHeight: 420, footer: lTot }))));
 
-  // ---------------- 5 · month on month (above the list, as asked)
+  // ---------------- 5 / 6 · people and month on month (above the list, as asked)
   const p1f = data.p1, p1c = p1f.ci, p1rows = M.p1Rows(data, state);
   const nbfcOf = (x) => label(p1f, "payment_lane", x[p1c.payment_lane]) === "NBFC";
   const pOk = (v) => (rs3, r) => (portalOk(r) ? v(rs3, r) : null);
@@ -173,7 +173,7 @@ export function render(main, { data, state, setState, ctx }) {
   main.append(block(6, "Month on month", "Month to date and full months · HOTOs by HOTO date, payment ready and TATs by the date the step finished · portal steps from Jun 2026",
     momTables(metrics, ctx, pSrc, { state, setState })));  // the share row stays all lanes: no lane switch on it
 
-  // ---------------- 6 · waiting list
+  // ---------------- 7 · waiting list
   main.append(block(7, "Waiting for RFD: project list", `${fmtInt(waiting.length)} projects · live · longest since HOTO first`,
     box(projectList(lateCols, [...waiting].sort((a, b) => since(b) - since(a)).map(lateRow), { searchKeys: lateCols.filter((x) => !x.num && !x.fmt).map((x) => x.key), sortKey: "days", sortDir: -1, filename: "nbfc_waiting_for_rfd.csv" }))));
 }

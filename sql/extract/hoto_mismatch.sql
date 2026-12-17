@@ -1,5 +1,7 @@
 -- Purpose: HOTO mismatch flags recorded at the welcome call (D-74), one row per project handed over since 2025-01-01.
 -- The pipeline packs them into a bitmask (order = the column order below). Flags only; no customer data.
+-- D-140: a full refresh answers this file from projects_stack.sql. This file stays the definition and the
+--        fallback: change it and make the same change in projects_stack.sql.
 SELECT p._id AS project_id,
        p.finance_mode_mismatch, p.project_timeline_mismatch, p.site_status_mismatch, p.payment_terms_mismatch,
        p.bill_correction_scope_mismatch, p.phase_change_mismatch, p.name_change_mismatch, p.load_change_mismatch,

@@ -3,7 +3,7 @@
 //     plan clusters. Click a card: cluster, MOP target, MOP MTD, actual, achieved %.
 //  2. FY27 so far vs AOP (Apr '26 to yesterday): HOTOs, installations, commissions, revenue. Click a card: clusters with FY27 YTD first,
 //     then quarter on quarter, each quarter opening into its months (D-131).
-//     AOP targets are waiting for the AOP sheet; revenue actuals (order value of installs) are being added.
+//     AOP targets are waiting for the AOP sheet; revenue actuals (order value of installs) wait for OQ-90 (which field is the pre-tax order value).
 import { el, dataTable } from "../ui.js";
 import { label, fmtDay, monthKey, monthLabel, monthsBetween, activeFilterDims } from "../data.js";
 import { fmtInt } from "../stats.js";
@@ -132,13 +132,13 @@ export function render(main, { data, state, ctx }) {
     node.addEventListener("click", open); node.addEventListener("keydown", (e) => { if (e.key === "Enter") open(); });
     return node;
   };
-  const revenueCard = el("div", { class: "card pace2 ov-card", "data-tip": "Revenue = pre-tax order value of projects installed in the period (as the Central Base Sheet's Revenue tab). The order value is being added to the data; targets come with the AOP sheet." }, [
+  const revenueCard = el("div", { class: "card pace2 ov-card", "data-tip": "Revenue = pre-tax order value of projects installed in the period (as the Central Base Sheet's Revenue tab). The order value is not in the data yet (open question on which field holds it); targets come with the AOP sheet." }, [
     el("div", { class: "p2-title" }, ["Revenue", el("span", { text: " · FY27 so far" })]),
     el("div", { class: "p2-value muted-val", text: "–" }),
     el("div", { class: "p2-line" }, ["AOP YTD: –", el("span", { class: "pill flat", text: "AOP sheet pending" })]),
     el("div", { class: "pace-bar" }, el("i", { style: { width: "0%" } })),
     el("div", { class: "p2-line", text: "Order value of installs (pre-tax)" }),
-    el("div", { class: "p2-line muted", text: "being added to the data" }),
+    el("div", { class: "p2-line muted", text: "not in the data yet" }),
   ]);
   main.append(block(2, "FY27 so far vs AOP", `${fyLabel} · AOP targets appear here once the AOP sheet is shared · click a card for clusters by quarter and month`,
     el("div", { class: "grid ov-grid four" }, [...aopMetrics.map(aopCard), revenueCard])));

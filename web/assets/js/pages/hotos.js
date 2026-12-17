@@ -44,7 +44,7 @@ export function render(main, { data, state, setState, ctx }) {
   const clusters1 = bf.note ? [...new Set(rows1.map(cl))].filter((k) => !SKIP.has(k)) : clusters;
   const mopOf = (name) => (mopOn && planMonth.clusters[name] ? planMonth.clusters[name].hoto_mop || 0 : null);
 
-  // ---------------- 1 · cluster tables: MOP (this month) and AOP (FY27 so far), BAU / Expansion folds
+  // ---------------- 1 · cluster tables: MOP (this month) and AOP (FY27 so far), one list with an All / BAU / Expansion switch (D-116)
   const cur = rows.filter((x) => inR(x[c.hoto_day], ctx.cur));  // all rows: the cluster split (3) uses it
   const cur1 = rows1.filter((x) => inR(x[c.hoto_day], ctx.cur)), prev1 = rows1.filter((x) => inR(x[c.hoto_day], ctx.prevSame));
   const yday1 = rows1.filter((x) => x[c.hoto_day] === last);

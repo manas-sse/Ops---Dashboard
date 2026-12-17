@@ -7,7 +7,7 @@
 //  2. Trend: RFD, 70% or 30% (bars) vs PSU HOTOs (dashed), month / week / day.
 //  3. Where they wait: cluster x PSU step (before RFD / after RFD), late = longer in the step than its limit (India).
 //  4. Step by step: milestones (OMS) and the time in each step (EMI log), P50 / P75 / P90, with the waiting projects.
-//  5. Month on month.  6. Waiting list.
+//  5. People.  6. Month on month.  7. Waiting list.
 import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, matcher, monthBounds, monthLabel, fmtDay } from "../data.js";
 import { fmtInt, tatSummary } from "../stats.js";
@@ -99,7 +99,7 @@ export function render(main, { data, state, setState, ctx }) {
     { key: "dl", label: "vs LMTD", num: true, fmt: (v, r) => { const d = M.delta(r.nR, r.lm, "count", "up"); return d ? el("span", { class: `delta ${d.tone}`, "data-tip": `LMTD ${fmtInt(r.lm)}`, text: `${d.arrow} ${d.text}` }) : "–"; } },
     { key: "p50", label: "HOTO → RFD P50", num: true, tip: "Projects reaching RFD this month: days from HOTO", fmt: dTxt },
     { key: "p90", label: "P90", num: true, fmt: dTxt },
-    { key: "nW", label: "Waiting for RFD", num: true, tip: "Active, HOTO done, no RFD, not installed (live)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.w, `${r.name} · waiting for RFD`)) },
+    { key: "nW", label: "Waiting for RFD", num: true, tip: "Active (or + on-hold, switch in block 3), HOTO done, no RFD, not installed, no 70% received (live)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.w, `${r.name} · waiting for RFD`)) },
     { key: "nL", label: "Late", num: true, tip: `Longer in their PSU step than its limit (${R}, India, last 6 months)`, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.lt, `${r.name} · waiting for RFD, late`)) },
     { key: "pL", label: "Share late", num: true, fmt: (v, r) => { const p = r.nW ? (100 * r.nL) / r.nW : null; return p == null ? "–" : el("span", { class: `pill ${tone(p)}`, text: pctTxt(p) }); } },
     { key: "n70", label: "70% received MTD", num: true, tip: "OMS task PSUN005: first disbursal (70%)", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.a, `${r.name} · 70% received ${ctx.curText}`)) },
@@ -163,7 +163,7 @@ export function render(main, { data, state, setState, ctx }) {
     box([el("div", { class: "card-sub", style: { marginBottom: "6px" }, text: "Time in each PSU step" }),
       dataTable([...tCols("Step (what the project waits for)"), { key: "nL", label: `Past ${R}`, num: true, fmt: fmtInt }], stepRows, { maxHeight: 520 })])));
 
-  // ---------------- 5 · month on month (above the list, as asked)
+  // ---------------- 5 / 6 · people and month on month (above the list, as asked)
   const p1f = data.p1, p1c = p1f.ci, p1rows = M.p1Rows(data, state);
   const psuOf = (x) => label(p1f, "payment_lane", x[p1c.payment_lane]) === "PSU";
   const pOk = (v) => (rs3, r) => (portalOk(r) ? v(rs3, r) : null);
@@ -191,7 +191,7 @@ export function render(main, { data, state, setState, ctx }) {
   main.append(block(6, "Month on month", "Month to date and full months · HOTOs by HOTO date, milestones and TATs by the date the step finished · PSU steps from Jun 2026",
     momTables(metrics, ctx, pSrc, { state, setState })));  // the share row stays all lanes: no lane switch on it
 
-  // ---------------- 6 · waiting list
+  // ---------------- 7 · waiting list
   const which = ["rfd", "d70", "d30", "old"].includes(state.psuList) ? state.psuList : "rfd";
   const listRows = which === "rfd" ? wRFD : which === "d70" ? w70 : which === "d30" ? w30 : w30old;
   main.append(block(7, "Waiting: project list", `${fmtInt(listRows.length)} projects · live · longest since HOTO first`,

@@ -1,32 +1,31 @@
 // Install -> Commissioning V3 (D-112): "How fast do installs get commissioned, and what blocks them?"
-//  1. Cluster table (BAU / Expansion folds): commissioned MTD vs LMTD, installs MTD, pending, days of backlog, past the limit
+//  1. Cluster table (All / BAU / Expansion switch, D-116): commissioned MTD vs LMTD, installs MTD, pending, days of backlog, past the limit
 //     (global stuck rule, India-wide install -> commissioning), over 30 days, install -> commissioning P50 / P75 / P90.
 //  2. Commissioned by state / cluster, last 7 months: days 1-N and full months (D-138, leadership sheet "State L7M Commissions" A-P).
 //  3. Trend: commissioned (bars) vs installs (line), month / week / day.
 //  4. Commissioned within 30 days of install, by install month (D-133, from the Control Tower's "This month" tab).
-//  5. Pending by install month + share of recent installs still pending (D-138, Pan India Commissioning "Comm Dashboard" tables 1-2).
-//  6. Split: delay reason (CT reason or system tag) by cluster.
-//  7. State / cluster x current step (chain order) with the share still on paperwork (D-138, Comm Dashboard table 3).
-//  8. Current step x days at that step (D-138, Comm Dashboard table 4).  9. People.  10. Month on month (above the list, D-123).
-//  11. Pending list.
+//  5. Pending by install month, each count with the share of that month's installs still pending (D-138 Pan India Commissioning
+//     "Comm Dashboard" tables 1-2, merged into one table by D-143).
+//  6. State / cluster x current step: counts per stage only (D-138 Comm Dashboard table 3; D-143 dropped late and paperwork).
+//  7. Current step x days at that step (D-138, Comm Dashboard table 4).  8. People.  9. Month on month (above the list, D-123).
+//  10. Pending list.  (D-143 removed "Why it waits", the delay reason split.) Blocks 6 and 7 show only the real commissioning
+//  stages: projects with no open commissioning task have no stage and are left out, with a note that opens them.
 // Definitions: docs/metrics/p2-install-to-commissioning.md (D-34, D-35, D-42, D-48), step order docs/metrics/stage-glossary.md.
 import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, fmtDay, monthKey, monthBounds, monthLabel, monthsBetween, shiftMonth } from "../data.js";
 import { tatSummary, fmtInt } from "../stats.js";
 import * as M from "../metrics.js";
-import { momTables, block, tierTable, openList, stageMatrix, daySpanOf, daySpanSwitch, chartClusters, peopleBoard, blockFilters, deferred } from "../layout.js";
+import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, chartClusters, peopleBoard, blockFilters, deferred } from "../layout.js";
 import { comboChart, stackedBarChart } from "../charts.js";
 import { p2FactList, p2PendingList } from "../lists.js";
 
 const SUB_ORDER = ["Sanction / Feasibility", "NM Application", "DCR Certificate", "WCR Creation", "WCR Sign", "WCR Submission", "Meter Testing", "NOC Visit", "Release Order", "Meter Installation", "Commissioning"];
 const SKIP = new Set(["", "—", "Not mapped"]);
 const box = (kids) => el("div", { class: "card" }, kids);
-const pctTxt = (p) => (p == null ? "–" : `${Math.round(p)}%`);
 const dTxt = (v) => (v == null ? "–" : `${Math.round(v)} d`);
 const pf1 = (p) => (p == null ? "–" : `${p.toFixed(1)}%`);
-// D-138: the State / Cluster filter row and row switch of blocks 2, 5, 7 and 8
+// D-138: the State / Cluster filter row of blocks 2, 5, 6 and 7, and the State / Cluster row switch of blocks 2, 5 and 6
 const GROUP_DIMS = [["region", "State"], ["cluster", "Cluster"]];
-const PAPER = ["Sanction / Feasibility", "NM Application", "DCR Certificate", "WCR Creation", "WCR Sign", "WCR Submission"];
 const AGE_B = [[0, 1, "0–1 d"], [2, 4, "2–4 d"], [5, 7, "5–7 d"], [8, 15, "8–15 d"], [16, 30, "16–30 d"], [31, null, "Over 30 d"]];
 
 export function render(main, { data, state, setState, ctx }) {
@@ -89,7 +88,7 @@ export function render(main, { data, state, setState, ctx }) {
   const l7Months = Array.from({ length: 7 }, (_, i) => shiftMonth(ctx.key, i - 6)), l7Start = l7Months.map((k) => monthBounds(k)[0]);
   const l7N = Math.min(monthBounds(ctx.key)[1], last) - l7Start[6] + 1;
   const l7End = (j, part) => Math.min(part === "mtd" ? l7Start[j] + l7N - 1 : monthBounds(l7Months[j])[1], monthBounds(l7Months[j])[1], last);
-  main.append(block(2, "Commissioned by state: last 7 months", `Left: days 1–${l7N} of each month, so every month is compared over the same days · right: full months, ${monthLabel(ctx.key)} to date · the leadership sheet's State L7M Commissions view · click a count for its projects${bfL7.note}`,
+  main.append(block(2, "Commissioned by state / cluster: last 7 months", `Left: days 1–${l7N} of each month, so every month is compared over the same days · right: full months, ${monthLabel(ctx.key)} to date · the leadership sheet's State L7M Commissions view · click a count for its projects${bfL7.note}`,
     box([actions(grpSw("p2L7Dim", l7Dim)), bfL7.node, deferred("p2l7", () => {
       const mk = () => ({ mtd: l7Months.map(() => []), full: l7Months.map(() => []) });
       const groups = new Map(), all = mk();
@@ -153,7 +152,7 @@ export function render(main, { data, state, setState, ctx }) {
 
   // ---------------- 5 · pending by install month (D-138, the Pan India Commissioning sheet's Comm Dashboard tables 1 and 2)
   // Live pending (active, or active + on-hold with the switch) by the month it was installed: the last 6 months, older ones together.
-  // Then the share of the last two months' installs still pending (M0, M1), and plain counts for older months (M2, M3, M4+).
+  // D-143: one table; each month's count carries, in brackets, the share of that month's installs still pending (hover: installs).
   const holdOn = !!state.stageHold;
   const pendSm = M.p2Pending(data, { ...state, hideCancelled: false }).filter((x) => { const s = label(f, "state", x[pci.state]); return s === "active" || (holdOn && s === "on-hold"); });
   const holdSw = () => segmented([["active", "Active"], ["hold", "Active + on-hold"]], holdOn ? "hold" : "active", (v) => setState({ stageHold: v === "hold" }), "Projects");
@@ -163,10 +162,10 @@ export function render(main, { data, state, setState, ctx }) {
   const bfPm = blockFilters(state, setState, "p2pm", pendV, pendSm, { dims: GROUP_DIMS });
   const liveKey = monthKey(last), pmMonths = Array.from({ length: 6 }, (_, i) => shiftMonth(liveKey, i - 5)), pmStart = pmMonths.map((k) => monthBounds(k)[0]);
   const before = `Before ${monthLabel(pmMonths[0])}`;
-  main.append(block(5, "Pending commissioning by install month", `${holdTxt} projects installed and not commissioned, live, by the month they were installed · second table: share of ${monthLabel(pmMonths[5])} (M0) and ${monthLabel(pmMonths[4])} (M1) installs still pending, counts for older months · the Pan India Commissioning sheet's Comm Dashboard tables 1–2 · click a number for its projects${bfPm.note}`,
+  main.append(block(5, "Pending commissioning by install month", `${holdTxt} projects installed and not commissioned, live, by the month they were installed · in brackets: share of that month's installs still pending (hover for the installs) · the Pan India Commissioning sheet's Comm Dashboard tables 1–2 · click a number for its projects${bfPm.note}`,
     box([actions(grpSw("p2PmDim", pmDim), holdSw()), bfPm.node, deferred("p2pm", () => {
       const jOf = (d) => { for (let j = 5; j >= 0; j--) if (d >= pmStart[j]) return j; return -1; };
-      const mk = () => ({ m: pmMonths.map(() => []), prior: [], all: [], inst: [[], []], pend: [[], []], m4: [] });
+      const mk = () => ({ m: pmMonths.map(() => []), prior: [], all: [], inst: pmMonths.map(() => 0), upTo: pmMonths.map(() => []) });
       const groups = new Map(), all = mk();
       const gOf = (g) => { if (!groups.has(g)) groups.set(g, mk()); return groups.get(g); };
       for (const x of pendSm) {
@@ -174,98 +173,75 @@ export function render(main, { data, state, setState, ctx }) {
         const i = x[pci.installed_day], j = i == null ? -1 : jOf(i);
         for (const o of [gOf(label(f, pmDim, x[pci[pmDim]]) || "Not mapped"), all]) {
           o.all.push(x); (j < 0 ? o.prior : o.m[j]).push(x);
-          if (j === 5 && i <= last) o.pend[0].push(x); else if (j === 4) o.pend[1].push(x);
-          if (j < 2) o.m4.push(x);
+          if (j >= 0 && i <= last) o.upTo[j].push(x);  // the share leaves out today's installs, like the installs it is divided by
         }
       }
       const keepF = bfPm.keepIn(f, ci);
       for (const x of rows) {
-        const i = x[ci.installed_day]; if (i == null || i < pmStart[4] || i > last || !keepF(x)) continue;
-        const t = i >= pmStart[5] ? 0 : 1;
-        for (const o of [gOf(label(f, pmDim, x[ci[pmDim]]) || "Not mapped"), all]) o.inst[t].push(x);
+        const i = x[ci.installed_day]; if (i == null || i < pmStart[0] || i > last || !keepF(x)) continue;
+        const j = jOf(i);
+        for (const o of [gOf(label(f, pmDim, x[ci[pmDim]]) || "Not mapped"), all]) o.inst[j] += 1;
       }
       const named = [...groups].filter(([, o]) => o.all.length);
-      // table 1: counts by install month
       const cnt = (pick, what) => (v, r) => btn(pick(r.o), () => openPend(`${r.name} · pending, ${what}`, pick(r.o)));
+      const monthCell = (j) => (v, r) => {
+        const xs = r.o.m[j], base = r.o.inst[j], k = pmMonths[j], n = r.o.upTo[j].length;
+        if (!xs.length) return el("span", { class: "count", text: "0" });
+        const share = base ? (100 * n) / base : null;
+        return el("span", { class: "split-cell", "data-tip": `${monthLabel(k)} installs${j === 5 ? ` up to ${fmtDay(last)}` : ""}: ${fmtInt(base)} · ${fmtInt(n)} not commissioned yet${share == null ? "" : ` (${pf1(share)})`}` }, [
+          btn(xs, () => openPend(`${r.name} · pending, installed ${monthLabel(k)}`, xs)), el("small", { text: share == null ? "" : `(${pf1(share)})` })]);
+      };
       const t1Cols = [{ key: "name", label: nameOf(pmDim) },
         { key: "prior", label: before, num: true, tip: `Installed before ${fmtDay(pmStart[0])}`, fmt: cnt((o) => o.prior, `installed before ${monthLabel(pmMonths[0])}`) },
-        ...pmMonths.map((k, j) => ({ key: `m${j}`, label: monthLabel(k), num: true, tip: `Installed in ${monthLabel(k)}${j === 5 ? " (today's installs too)" : ""}`, fmt: cnt((o) => o.m[j], `installed ${monthLabel(k)}`) })),
+        ...pmMonths.map((k, j) => ({ key: `m${j}`, label: monthLabel(k), num: true, tip: `Installed in ${monthLabel(k)}${j === 5 ? " (today's installs too)" : ""} and not commissioned yet · in brackets: share of that month's installs still pending · hover for the installs`, fmt: monthCell(j) })),
         { key: "n", label: "Total", num: true, fmt: cnt((o) => o.all, "all install months") }];
       const t1Row = (name, o) => { const r = { name, o, prior: o.prior.length, n: o.all.length }; pmMonths.forEach((k, j) => { r[`m${j}`] = o.m[j].length; }); return r; };
-      // table 2: share of recent installs still pending, counts for older months
-      const rateCell = (t) => (v, r) => {
-        const xs = r.o.pend[t], base = r.o.inst[t].length, k = pmMonths[5 - t];
-        if (!base) return xs.length ? btn(xs, () => openPend(`${r.name} · pending, installed ${monthLabel(k)}`, xs)) : "–";
-        return el("span", { class: "split-cell", "data-tip": `${monthLabel(k)} installs up to ${fmtDay(Math.min(monthBounds(k)[1], last))}: ${fmtInt(xs.length)} of ${fmtInt(base)} not commissioned yet` }, [
-          xs.length ? el("button", { type: "button", class: "link-btn", text: pf1((100 * xs.length) / base), onclick: (e) => { e.stopPropagation(); openPend(`${r.name} · pending, installed ${monthLabel(k)}`, xs); } }) : pf1(0),
-          el("small", { text: `${fmtInt(xs.length)} / ${fmtInt(base)}` })]);
-      };
-      const t2Cols = [{ key: "name", label: nameOf(pmDim) },
-        { key: "r0", label: `M0 · ${monthLabel(pmMonths[5])} % pending`, num: true, tip: `Share of ${monthLabel(pmMonths[5])} installs (to ${fmtDay(last)}) not commissioned yet · small: pending / installs`, fmt: rateCell(0) },
-        { key: "r1", label: `M1 · ${monthLabel(pmMonths[4])} % pending`, num: true, tip: `Share of ${monthLabel(pmMonths[4])} installs not commissioned yet · small: pending / installs`, fmt: rateCell(1) },
-        { key: "c2", label: `M2 · ${monthLabel(pmMonths[3])} pending`, num: true, tip: `${monthLabel(pmMonths[3])} installs not commissioned yet (count)`, fmt: cnt((o) => o.m[3], `installed ${monthLabel(pmMonths[3])}`) },
-        { key: "c3", label: `M3 · ${monthLabel(pmMonths[2])} pending`, num: true, tip: `${monthLabel(pmMonths[2])} installs not commissioned yet (count)`, fmt: cnt((o) => o.m[2], `installed ${monthLabel(pmMonths[2])}`) },
-        { key: "c4", label: `M4+ · before ${monthLabel(pmMonths[2])}`, num: true, tip: `Installed before ${fmtDay(pmStart[2])}, not commissioned yet (count)`, fmt: cnt((o) => o.m4, `installed before ${monthLabel(pmMonths[2])}`) }];
-      const pc = (o, t) => (o.inst[t].length ? (100 * o.pend[t].length) / o.inst[t].length : null);
-      const t2Row = (name, o) => ({ name, o, r0: pc(o, 0), r1: pc(o, 1), c2: o.m[3].length, c3: o.m[2].length, c4: o.m4.length });
-      return el("div", {}, [
-        dataTable(t1Cols, named.map(([g, o]) => t1Row(g, o)), { sortKey: "n", sortDir: -1, maxHeight: 460, footer: t1Row(allOf(pmDim), all) }),
-        el("h3", { class: "sub-head", style: { margin: "16px 0 8px", fontSize: "13px" }, text: `Share of recent installs still pending (${holdTxt})` }),
-        dataTable(t2Cols, [...groups].filter(([, o]) => o.all.length || o.inst[0].length || o.inst[1].length).map(([g, o]) => t2Row(g, o)), { sortKey: "r1", sortDir: -1, maxHeight: 460, footer: t2Row(allOf(pmDim), all) })]);
+      return dataTable(t1Cols, named.map(([g, o]) => t1Row(g, o)), { sortKey: "n", sortDir: -1, maxHeight: 460, footer: t1Row(allOf(pmDim), all) });
     })])));
 
-  // ---------------- 6 · split: delay reason by cluster
-  const reasonKey = state.p2Reason === "dependency" ? "dependency" : "ct_reason";
-  const reasonOf = (x) => label(f, reasonKey, x[pci[reasonKey]]) || "–";
-  const counts = new Map(); for (const x of pend) counts.set(reasonOf(x), (counts.get(reasonOf(x)) || 0) + 1);
-  const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k]) => k);
-  const catOf = (x) => (top.includes(reasonOf(x)) ? reasonOf(x) : "Other");
-  const cats = [...top, ...(counts.size > top.length ? ["Other"] : [])];
-  const sRow = (name, xs) => { const r = { name, n: xs.length, by: {} }; for (const k of cats) { r.by[k] = xs.filter((x) => catOf(x) === k); r[`c_${k}`] = r.by[k].length; } return r; };
-  const sRows = clusters.map((n) => sRow(n, M.groupBy(pend, clp)(n))).filter((r) => r.n);
-  const sTot = { ...sRow("All clusters", pend), footer: true };
-  const sCell = (k) => (v, r) => { const xs = r.by[k], p = r.n ? (100 * xs.length) / r.n : null; if (!xs.length) return el("span", { class: "count", text: "·" });
-    return el("span", { class: "split-cell" }, [r.footer ? fmtInt(xs.length) : btn(xs, () => openPend(`${r.name} · ${k}`, xs)), el("small", { text: pctTxt(p) })]); };
-  main.append(block(6, "Why it waits", `${fmtInt(pend.length)} pending · delay reason on the project · count and share of the cluster's pending · ${reasonKey === "ct_reason" ? "CT reason = the Pan India sheet's sub-reason (interim copy)" : "system tag = the dependency on the current OMS task (tagged on a minority)"}`,
-    box([el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["ct_reason", "CT reason"], ["dependency", "System tag"]], reasonKey, (v) => setState({ p2Reason: v }), "Reason")]),
-      dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "Pending", num: true, fmt: fmtInt }, ...cats.map((k) => ({ key: `c_${k}`, label: k, num: true, fmt: sCell(k) }))], sRows, { sortKey: "n", sortDir: -1, maxHeight: 520, footer: sTot })])));
-
-  // ---------------- 7 · state / cluster x current step (D-138: State / Cluster switch, filter row, share still on paperwork)
+  // ---------------- 6 · state / cluster x current step (D-138: State / Cluster switch, filter row). D-143: counts per stage only, real
+  // commissioning stages only; projects with no open commissioning task have no stage, so they are left out with a note.
   const smDim = state.p2SmDim === "cluster" ? "cluster" : "region";
   const bfSm = blockFilters(state, setState, "p2sm", pendV, pendSm, { dims: GROUP_DIMS });
-  const smItems = pendSm.filter(bfSm.keep), stepOf = (x) => label(f, "substage", x[pci.substage]);
-  const paper = { label: "Still on paperwork", tip: `Share of the pending still at ${PAPER.filter((p) => p !== "NM Application").join(", ")} (the Comm Dashboard's % row)`,
-    of: (xs) => { const ys = xs.filter((x) => PAPER.includes(stepOf(x))); return { text: `${Math.round((100 * ys.length) / xs.length)}%`, sub: `${fmtInt(ys.length)} of ${fmtInt(xs.length)}`, items: ys }; } };
-  main.append(block(7, "Where commissioning waits: state × current step", `${fmtInt(smItems.length)} installed, not commissioned (${holdTxt}) · live · late = more than ${limit == null ? "–" : Math.round(limit)} days since install (${R}, India; no step-level limit yet) · last column: share still on paperwork${bfSm.note}`,
+  const stepOf = (x) => label(f, "substage", x[pci.substage]), realStep = (x) => SUB_ORDER.includes(stepOf(x));
+  const smAll = pendSm.filter(bfSm.keep), smItems = smAll.filter(realStep), noStep = smAll.filter((x) => !realStep(x));
+  const smCols = SUB_ORDER.filter((st) => smItems.some((x) => stepOf(x) === st));
+  const smRow = (name, xs) => { const r = { name, xs, n: xs.length, by: {} }; for (const st of smCols) { r.by[st] = xs.filter((x) => stepOf(x) === st); r[`s_${st}`] = r.by[st].length; } return r; };
+  const smGroups = new Map(); for (const x of smItems) { const g = label(f, smDim, x[pci[smDim]]) || "Not mapped"; if (!smGroups.has(g)) smGroups.set(g, []); smGroups.get(g).push(x); }
+  const smCell = (st) => (v, r) => (v ? btn(r.by[st], () => openPend(`${r.name} · ${st}`, r.by[st])) : el("span", { class: "count", text: "·" }));
+  const noStepNote = (xs) => (xs.length ? el("div", { class: "count", style: { margin: "8px 0 0" } }, [`Not shown: `, btn(xs, () => openPend("Pending, no open commissioning task", xs)),
+    ` pending ${xs.length === 1 ? "project has" : "projects have"} no open commissioning task, so no stage (often waiting on Payment 2 or the post-install QHSE audit)`]) : null);
+  main.append(block(6, "Where commissioning waits: state / cluster × current step", `${fmtInt(smItems.length)} installed, not commissioned (${holdTxt}) · live · projects at each commissioning stage, in chain order · click a number for its projects${bfSm.note}`,
     actions(grpSw("p2SmDim", smDim), holdSw()), bfSm.node,
-    box(stageMatrix({ items: smItems, groupOf: (x) => label(f, smDim, x[pci[smDim]]) || "Not mapped", stageOf: stepOf, corner: nameOf(smDim),
-      order: SUB_ORDER, late: (x) => limit != null && x[pci.aging_days] > limit, onCell: (xs, title) => openPend(title, xs), lateWord: `past ${R}`, extra: [paper] }))));
+    box([dataTable([{ key: "name", label: nameOf(smDim) }, ...smCols.map((st) => ({ key: `s_${st}`, label: st, num: true, fmt: smCell(st) })),
+      { key: "n", label: "Total", num: true, fmt: (v, r) => btn(r.xs, () => openPend(`${r.name} · pending`, r.xs)) }],
+      [...smGroups].map(([g, xs]) => smRow(g, xs)), { sortKey: "n", sortDir: -1, maxHeight: 520, footer: { ...smRow(allOf(smDim), smItems), footer: true } }), noStepNote(noStep)])));
 
-  // ---------------- 8 · current step x days at that step (D-138, the Comm Dashboard's table 4: task ageing buckets)
+  // ---------------- 7 · current step x days at that step (D-138, the Comm Dashboard's table 4: task ageing buckets; D-143: real stages only)
   const bfAge = blockFilters(state, setState, "p2age", pendV, pendSm, { dims: GROUP_DIMS });
   const tAge = (x) => (x[pci.task_since_day] == null ? null : Math.max(0, asOf - x[pci.task_since_day]));
-  main.append(block(8, "How long projects sit at their current step", `${holdTxt} pending by current step and days since that step (OMS task) opened, to today · the Comm Dashboard's table 4 buckets · click a number for its projects${bfAge.note}`,
+  main.append(block(7, "How long projects sit at their current step", `${holdTxt} pending by current step and days since that step (OMS task) opened, to today · the Comm Dashboard's table 4 buckets · click a number for its projects${bfAge.note}`,
     actions(holdSw()), bfAge.node, box(deferred("p2age", () => {
-      const items = pendSm.filter(bfAge.keep), cnt = new Map();
+      const inScope = pendSm.filter(bfAge.keep), items = inScope.filter(realStep), cnt = new Map();
       for (const x of items) cnt.set(stepOf(x), (cnt.get(stepOf(x)) || 0) + 1);
-      const steps = [...SUB_ORDER.filter((s) => cnt.has(s)), ...[...cnt.keys()].filter((s) => !SUB_ORDER.includes(s)).sort((a, b) => cnt.get(b) - cnt.get(a))];
+      const steps = SUB_ORDER.filter((st) => cnt.has(st));
       const bOf = (x) => { const a = tAge(x); return a == null ? AGE_B.length : AGE_B.findIndex(([lo, hi]) => a >= lo && (hi == null || a <= hi)); };
       const mk = (name, xs) => { const r = { name, b: [...AGE_B, null].map(() => []), all: xs }; for (const x of xs) r.b[bOf(x)].push(x); AGE_B.forEach((bb, i) => { r[`b${i}`] = r.b[i].length; }); r.nd = r.b[AGE_B.length].length; r.n = xs.length; return r; };
       const ageRows = steps.map((s) => mk(s, items.filter((x) => stepOf(x) === s))), tot = mk("All steps", items);
       const cell = (i, what) => (v, r) => btn(r.b[i], () => openPend(`${r.name} · ${what} at the step`, r.b[i]));
       const cols = [{ key: "name", label: "Current step" },
         ...AGE_B.map((bb, i) => ({ key: `b${i}`, label: bb[2], num: true, tip: `${bb[1] == null ? `More than ${bb[0] - 1}` : `${bb[0]}–${bb[1]}`} days since the current step opened`, fmt: cell(i, bb[2]) })),
-        ...(tot.nd ? [{ key: "nd", label: "No open task", num: true, tip: "No open commissioning task, so no step date", fmt: cell(AGE_B.length, "no open task") }] : []),
+        ...(tot.nd ? [{ key: "nd", label: "No task date", num: true, tip: "The current step's OMS task has no created date", fmt: cell(AGE_B.length, "no task date") }] : []),
         { key: "n", label: "Total", num: true, fmt: (v, r) => btn(r.all, () => openPend(`${r.name} · pending`, r.all)) }];
-      return dataTable(cols, ageRows, { noSort: true, maxHeight: 520, footer: tot });
+      return el("div", {}, [dataTable(cols, ageRows, { noSort: true, maxHeight: 520, footer: tot }), noStepNote(inScope.filter((x) => !realStep(x)))]);
     }))));
 
-  // ---------------- 11 · pending list (shown below the month on month)
-  const listBlock = block(11, "Pending commissioning: project list", `${fmtInt(pend.length)} projects · live · longest wait first${state.hideCancelled ? " · active only" : ""}`,
+  // ---------------- 10 · pending list (shown below the month on month)
+  const listBlock = block(10, "Pending commissioning: project list", `${fmtInt(pend.length)} projects · live · longest wait first${state.hideCancelled ? " · active only" : ""}`,
     box(projectList(pendList.cols, [...pend].sort((a, b) => b[pci.aging_days] - a[pci.aging_days]).map(pendList.row), { searchKeys: pendList.cols.filter((x) => !x.num).map((x) => x.key), sortKey: "days", sortDir: -1, filename: "pending_commissioning.csv" })));
   main.append(listBlock);  // the month on month goes in above it (D-123)
 
-  // ---------------- 9 / 10 · people, month on month (inserted above the list, D-123)
+  // ---------------- 8 / 9 · people, month on month (inserted above the list, D-123)
   const tat = (key) => (rs, r) => tatSummary(closed(rs, r))[key], nClosed = (rs, r) => closed(rs, r).length;
   const metrics = [
   // D-126: live backlog for the people table (month on month leaves 'now' metrics out)
@@ -277,7 +253,7 @@ export function render(main, { data, state, setState, ctx }) {
     { id: "p90", label: "Install → commissioning P90", src: "f", kind: "days", good: "down", value: tat("p90"), base: nClosed },
   ];
   const pSrc = { pp: { file: f, ci: pci, rows: pend }, f: { file: f, ci, rows, list: factList } };
-  main.insertBefore(block(9, "People: COM / SOH / ZOH / AD / AVP", `${ctx.curText} · ${ctx.curRange} · pick a level and a metric: leaderboard / laggerboard on that metric (counts on the change vs the same days last month, rates and TATs on their value; people with little volume left out), every metric in the table below · AD / AVP once the mapping is shared`,
+  main.insertBefore(block(8, "People: COM / SOH / ZOH / AD / AVP", `${ctx.curText} · ${ctx.curRange} · pick a level and a metric: leaderboard / laggerboard on that metric (counts on the change vs the same days last month, rates and TATs on their value; people with little volume left out), every metric in the table below · AD / AVP once the mapping is shared`,
     peopleBoard(metrics, ctx, pSrc, { state, setState, page: "p2" })), listBlock);  // D-126
-  main.insertBefore(block(10, "Month on month", "Month to date and full months, last 6 months", momTables(metrics, ctx, pSrc, { state, setState, lane: false })), listBlock);  // D-139: no lane switch here
+  main.insertBefore(block(9, "Month on month", "Month to date and full months, last 6 months", momTables(metrics, ctx, pSrc, { state, setState, lane: false })), listBlock);  // D-139: no lane switch here
 }

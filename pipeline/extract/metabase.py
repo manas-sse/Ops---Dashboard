@@ -23,10 +23,22 @@ _CACHE: dict[str, list[dict]] = {}
 _CACHEABLE: set[str] = set()
 STATS: list[dict] = []
 
+# D-140: stacked extracts. One query answers several extract files (pipeline/extract/stacks.py): member SQL text ->
+# its stack. The stack runs once, the first time any member is asked for; if it fails, each member runs on its own.
+_STACK_OF: dict[str, dict] = {}
+
 
 def enable_cache(sqls: list[str]) -> None:
     """Cache these exact SQL texts (as the jobs send them) for the rest of the process."""
     _CACHEABLE.update(sqls)
+
+
+def register_stack(stack_sql: str, members: dict[str, str], split) -> None:
+    """Answer each member SQL text (as the jobs send it) from one stacked query for the rest of the process.
+    `members` maps member SQL -> its name; `split(rows)` returns {name: rows} for every member."""
+    stack = {"sql": stack_sql, "members": members, "split": split, "rows": None, "failed": False}
+    for sql in members:
+        _STACK_OF[sql] = stack
 
 
 class MetabaseError(RuntimeError):
@@ -118,6 +130,21 @@ class MetabaseClient:
         front of SolarSquare's Metabase (HTTP 403 "Attention Required").
         """
         _guard_read_only(sql)
+        stack = _STACK_OF.get(sql) if cache else None
+        if stack is not None and not stack["failed"]:
+            if stack["rows"] is None:
+                try:
+                    stack["rows"] = stack["split"](self.export_sql(db_id, stack["sql"], cache=False))
+                except MetabaseError as exc:
+                    # only the error kind: an error page can name the Metabase host, and the run logs are public (D-115)
+                    kind = re.search(r"HTTP \d+|cannot reach Metabase|not JSON|export failed", str(exc))
+                    print(f"  stacked extract failed ({kind.group(0) if kind else 'error'}); running its "
+                          f"{len(stack['members'])} files one by one", flush=True)
+                    stack["failed"] = True
+            if not stack["failed"]:
+                rows = stack["rows"][stack["members"][sql]]
+                STATS.append({"sql": sql, "seconds": 0.0, "rows": len(rows), "wire": 0, "cached": True})
+                return [dict(r) for r in rows]
         cache_key = f"{db_id}\n{sql}"
         use_cache = cache and sql in _CACHEABLE
         if use_cache and cache_key in _CACHE:
@@ -163,7 +190,7 @@ class MetabaseClient:
         """Run a saved question with its default parameters.
 
         This endpoint returns at most 2,000 rows (Metabase's ad-hoc limit), so it is for
-        sampling and checks. Full extracts will use the export endpoint later.
+        sampling and checks. Full extracts use export_sql (the export endpoint, all rows).
         """
         return self._request("POST", f"card/{card_id}/query", body={"parameters": []})
 

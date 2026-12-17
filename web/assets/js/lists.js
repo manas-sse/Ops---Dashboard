@@ -28,7 +28,7 @@ export function p1PendingList(f) {
   const c = f.pci;
   return {
     cols: [...base, { key: "hoto", label: "HOTO", ...day }, { key: "days", label: "Days since HOTO", num: true }, { key: "next", label: "Waiting for" },
-      ...(c.status != null ? [{ key: "oms", label: "OMS status" }] : []), { key: "state", label: "State" }],
+      ...(c.status != null ? [{ key: "oms", label: "OMS status" }] : []), { key: "state", label: "Project state" }],
     row: (x) => ({ ...baseRow(f, c, x), hoto: x[c.hoto_day], days: x[c.days_since_hoto], next: label(f, "next_stage", x[c.next_stage]),
       oms: c.status != null ? label(f, "status", x[c.status]) : "", state: label(f, "state", x[c.state]) }),
   };
@@ -88,7 +88,7 @@ export function orderList(f, asOf) {
   const c = f.ci, verdict = (v) => (v == null ? "–" : v ? "GTG" : "NGTG"), inStage = orderStageAge(f, asOf);
   return {
     cols: [...base, { key: "rm", label: "RM" }, { key: "stage", label: "Lead stage" }, { key: "inStage", label: "Days in stage", num: true }, { key: "order", label: "Order", ...day },
-      { key: "days", label: "Days since order", num: true }, { key: "hoto", label: "HOTO", ...day }, { key: "first", label: "First call" },
+      { key: "days", label: "Days order → HOTO (or to today)", num: true }, { key: "hoto", label: "HOTO", ...day }, { key: "first", label: "First call" },
       { key: "attempts", label: "Calls", num: true }],
     row: (x) => ({ ...baseRow(f, c, x), rm: dim(f, c, "rm")(x), stage: dim(f, c, "stage")(x), inStage: inStage(x), order: x[c.order_day],
       days: x[c.order_day] == null ? null : (x[c.hoto_day] ?? asOf) - x[c.order_day], hoto: x[c.hoto_day], first: verdict(x[c.first_gtg]), attempts: x[c.attempts] }),

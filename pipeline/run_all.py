@@ -1,10 +1,10 @@
 """Refresh everything: run every section job, then publish the dashboard data.
 
 Usage (from the repo root):
-    python -m pipeline.run_all            # fresh extracts from Metabase (~5 min since D-127; it was ~30 min on 27 Nov 2026)
+    python -m pipeline.run_all            # fresh extracts from Metabase (~5-9 min since D-127 / D-140; it was ~30 min on 27 Nov 2026)
     python -m pipeline.run_all --reuse    # recompute from the last raw extracts (no Metabase calls)
 
-This is the one command the daily refresh runs (.github/workflows/daily-refresh.yml, D-114). With fresh extracts it ends
+The daily refresh runs this, then pipeline.tools.build_site (.github/workflows/daily-refresh.yml, D-114). With fresh extracts it ends
 with the Metabase time per extract file (D-127), so a slow query shows up in the run log.
 """
 from __future__ import annotations
@@ -15,7 +15,8 @@ import sys
 import time
 
 from pipeline.config import REPO_ROOT
-from pipeline.extract import metabase
+from pipeline.common import stage_model
+from pipeline.extract import metabase, stacks
 from pipeline.jobs import escalations, loans, orders, p1_hoto_to_install, p2_install_to_commissioning, qhse, subsidy
 from pipeline.publish import web_data
 from pipeline.run_sql import strip_comments
@@ -93,6 +94,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"--reuse: ages measured as of {os.environ['OPS_AS_OF']} (extract date)")
     if not args.reuse:
         metabase.enable_cache([strip_comments((SQL / f).read_text(encoding="utf-8")) for f in SHARED_SQL])
+        # D-140: one query for the three project-level files, and one task-completions query for every job's keys
+        stacks.register_projects_stack()
+        stage_model.prefetch_keys(set(p1_hoto_to_install.task_keys()) | set(qhse.KEYS) | set(loans.task_keys()))
     for name, job in JOBS:
         print(f"\n===== {name} =====")
         t_job = time.time()

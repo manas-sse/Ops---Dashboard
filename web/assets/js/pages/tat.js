@@ -2,8 +2,8 @@
 // Five stages (D-100): design approval, permit, EMI / NBFC, installation, commissioning. Benchmark per stage = P50 / P75 / P90 of
 // stages completed in the last 6 full months, ALL India (D-107: the same yardstick whatever the filters). An open project is
 // "late" when its days in stage pass the stage's limit by the global stuck rule (India P90, or 2 x India P50; D-111).
-//  1. Stages (India benchmarks) and clusters (BAU / Expansion folds): late per stage.  2. Trend: stage P50 by month / week.
-//  3. Split: stage x lane.  4. Days in stage.  5. Month on month (stage P50 / P75 / P90; above the list, D-123).  6. Open project-stages list.
+//  1. Stages (India benchmarks) and clusters (All / BAU / Expansion switch, D-116): late per stage.  2. Trend: stage P50 by month / week.
+//  3. Split: stage x lane.  4. Days in stage.  5. People.  6. Month on month (stage P50 / P75 / P90; above the list, D-123).  7. Open project-stages list.
 import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, fmtDay, monthBounds, monthLabel, monthsBetween } from "../data.js";
 import { fmtInt, pct, tatSummary, percentile } from "../stats.js";
@@ -38,7 +38,7 @@ export function render(main, { data, state, setState, ctx }) {
     { id: "permit", name: "Permit approval", span: "Design approval → sanction letter", src: "p1",
       done: (rs, r) => rs.filter((x) => x[c1.sanction_day] != null && x[c1.cx_design_day] != null && inR(x[c1.sanction_day], r) && x[c1.sanction_day] >= x[c1.cx_design_day]).map((x) => x[c1.sanction_day] - x[c1.cx_design_day]),
       open: () => pipe.filter((x) => x[p1.E_CX_DESIGN] != null && x[p1.E_SANCTION] == null).map((x) => ({ x, src: "p1", days: asOf - x[p1.E_CX_DESIGN] })) },
-    { id: "nbfc", name: "EMI / NBFC", span: "NBFC lane: HOTO → payment ready (lender RFD, else E004A)", src: "p1",
+    { id: "nbfc", name: "EMI / NBFC", span: "NBFC lane: HOTO → payment ready (lender RFD, else E004A / E004)", src: "p1",
       done: (rs, r) => rs.filter((x) => nbfc(f1, c1, x) && inR(payDay(x), r)).map((x) => payDay(x) - x[c1.hoto_day]),
       open: () => pipe.filter((x) => nbfc(f1, p1, x) && x[p1.E_P1_COLLECTED] == null).map((x) => ({ x, src: "p1", days: x[p1.days_since_hoto] })) },
     { id: "install", name: "Installation", span: "HOTO → installed (039B)", src: "p2",
@@ -135,13 +135,13 @@ export function render(main, { data, state, setState, ctx }) {
   main.append(block(4, "How long they have been in their stage", `Open projects (${holdOn ? "active + on-hold" : "active"}) by days in the current stage`,
     box(dataTable([{ key: "name", label: "Stage" }, { key: "n", label: "Open", num: true, fmt: fmtInt }, ...AGE.map(([, , lb]) => ({ key: lb, label: lb, num: true, fmt: ageCell(lb) }))], ageRows, { maxHeight: 320 }))));
 
-  // ---------------- 6 · open project-stages list (shown below the month on month)
+  // ---------------- 7 · open project-stages list (shown below the month on month)
   const all = STAGES.flatMap((s) => s.items.map(listRow(s)));
   const listBlock = block(7, "Open projects by stage: list", `${fmtInt(all.length)} project-stages · a project waiting for design, permit and payment shows once per stage`,
     box(projectList(listCols, all, { searchKeys: ["sseid", "cluster", "cell", "stage", "com", "late"], sortKey: "days", sortDir: -1, filename: "tat_sla_open.csv" })));
   main.append(listBlock);  // the month on month goes in above it (D-123)
 
-  // ---------------- 5 · month on month (inserted above the list, D-123)
+  // ---------------- 5 / 6 · people and month on month (inserted above the list, D-123)
   const metrics = [];
   for (const s of STAGES) {
     const q = (k) => (rs, r) => tatSummary(s.done(rs, r))[k];

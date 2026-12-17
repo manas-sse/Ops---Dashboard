@@ -1,7 +1,9 @@
 """Run extract SQL files through Metabase's export endpoint (all rows) and save them raw.
 
 Usage (from the repo root):
-    python -m pipeline.extract.run_extracts sql/extract/p2_installed_projects.sql sql/extract/p2_pending_open_tasks.sql
+    python -m pipeline.extract.run_extracts sql/extract/p2_installed_projects.sql
+(Not for template files, whose {placeholders} the jobs fill in: p2_pending_open_tasks, task_completions,
+loan_journey, order_journey.)
 
 Writes data/raw/extract/<file-stem>.json = {"extracted_at": ..., "sql_file": ..., "row_count": n, "rows": [...]}
 (git-ignored). Each file must hold one read-only SELECT / WITH query.

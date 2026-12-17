@@ -1,6 +1,6 @@
 // Installations vs plan V3 (D-111): "Are we installing to plan, and what should each cluster push?"
-//  1. Cluster table vs the install plan (Base / Aggressive switch in the top bar), folded by the plan's own groups
-//     (Mature OA / OA since Sep / OA from Oct) plus "Not in the plan" (actuals only). M0 / M1 / M2+ done vs plan MTD,
+//  1. Cluster table vs the install plan (Base / Aggressive switch in the top bar): one list with the plan group as a column
+//     (Mature OA / OA since Sep / OA from Oct, or Not in the plan) and an All / BAU / Expansion switch (D-116). M0 / M1 / M2+ done vs plan MTD,
 //     and the live pipeline as Pre-RTI / RTI / Post-RTI (D-132, replaced Stuck; Ready to install = RTI + Post-RTI, its column dropped D-134);
 //     a cluster's name opens its push panel.
 //  2. Trend: installs vs plan by day / week / month, or this month cumulative.
@@ -91,7 +91,7 @@ export function render(main, { data, state, setState, ctx }) {
   const ageCell = (k) => (v, r) => {
     if (r.footer) return r.ageExp ? `${fmtInt(r[`a${k}`])} / ${fmtInt(Math.round(r.ageExp[k]))}` : fmtInt(r[`a${k}`]);
     const done = r.age[k].length, exp = r.ageExp ? r.ageExp[k] : null, p = exp ? (100 * done) / exp : null;
-    return el("span", { class: "split-cell", "data-tip": exp != null ? `${r.name} · ${["M0", "M1", "M2+"][k]}: ${done} done · ${Math.round(exp)} expected by today on the plan's curve` : `${done} installs` }, [
+    return el("span", { class: "split-cell", "data-tip": exp != null ? `${r.name} · ${["M0", "M1", "M2+"][k]}: ${done} done · ${Math.round(exp)} expected by the last complete day on the plan's curve` : `${done} installs` }, [
       cntBtn(r.age[k], `${r.name} · ${["M0", "M1", "M2+"][k]} installs`), exp != null ? el("small", { class: `t-${tone(p)}`, text: `/ ${Math.round(exp)}` }) : null]);
   };
   const cols = [
@@ -105,9 +105,9 @@ export function render(main, { data, state, setState, ctx }) {
     { key: "dl", label: "vs LMTD", num: true, tip: "Installs MTD vs the same days last month", fmt: (v, r) => { const d = M.delta(r.mtd, r.lm, "count", "up"); return d ? el("span", { class: `delta ${d.tone}`, "data-tip": `LMTD ${fmtInt(r.lm)}`, text: `${d.arrow} ${d.text}` }) : "–"; } },
     { key: "rate", label: "Run rate / day", num: true, fmt: (v) => v.toFixed(1) },
     { key: "need", label: "Required Run Rate", num: true, tip: "(Plan − installs MTD) ÷ days left in the month: installs needed per day to reach the plan", fmt: (v) => (v == null ? "–" : v.toFixed(1)) },
-    { key: "a0", label: "M0", num: true, tip: "Installs of this month's HOTOs: done / expected by today on the plan's M0 curve", fmt: ageCell(0) },
-    { key: "a1", label: "M1", num: true, tip: "Installs of last month's HOTOs: done / expected by today", fmt: ageCell(1) },
-    { key: "a2", label: "M2+", num: true, tip: "Installs of older HOTOs: done / expected by today", fmt: ageCell(2) },
+    { key: "a0", label: "M0", num: true, tip: "Installs of this month's HOTOs: done / expected by the last complete day on the plan's M0 curve", fmt: ageCell(0) },
+    { key: "a1", label: "M1", num: true, tip: "Installs of last month's HOTOs: done / expected by the last complete day", fmt: ageCell(1) },
+    { key: "a2", label: "M2+", num: true, tip: "Installs of older HOTOs: done / expected by the last complete day", fmt: ageCell(2) },
     // D-132: the live pipeline in three phases (replaced Stuck); they add up to every active project with HOTO done, not installed
     ...M.RTI_GROUPS.map((g, k) => ({ key: ["pre", "rti", "post"][k], label: `${g.name} projects`, num: true, tip: `${g.tip}.\nOur stages: ${g.stages.join(", ")}.\nOMS status now: ${omsMix(k)}.${k ? "\nRTI + Post-RTI = ready to install (RTI done); click a cluster for its push list." : ""}`,
       fmt: (n, r) => (r.footer ? fmtInt(n) : countBtn(n, () => push.openRows(`${r.name} · ${g.name}`, r.ph[k]))) })),

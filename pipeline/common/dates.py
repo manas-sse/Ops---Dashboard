@@ -72,7 +72,7 @@ def add_months(d: date, months: int) -> date:
 def windows(today: date) -> dict[str, tuple[date, date]]:
     """Reporting windows, inclusive [start, end].
 
-    MTD = 1st of this month .. today; L3M / L6M = last 3 / 6 *complete* months (provisional, OQ-49);
+    MTD = 1st of this month .. today; L3M / L6M = last 3 / 6 *complete* months (D-47);
     YTD = financial-year start .. today.
     """
     this_month = date(today.year, today.month, 1)

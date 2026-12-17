@@ -1,7 +1,7 @@
 """Local dev server for the dashboard: serves web/ with no-cache headers so every reload shows the latest files.
 
 Usage:  python -m pipeline.tools.serve [--port 8765]
-(For production the static host serves web/; see docs/dashboard/README.md.)
+(Production: build_site copies web/ and web/data/ into dist/site for GitHub Pages; see docs/dashboard/README.md.)
 """
 from __future__ import annotations
 

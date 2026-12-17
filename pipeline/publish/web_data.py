@@ -20,7 +20,7 @@ import sys
 from collections import Counter
 from datetime import date, datetime
 
-from pipeline.common.dates import IST, add_months, fy_label, history_start, previous_windows, today_ist, windows
+from pipeline.common.dates import IST, add_months, fy_label, history_start, ist_date, previous_windows, today_ist, windows
 from pipeline.common.dims import PLAN_LANES
 from pipeline.common.privacy import safe_id, scan_for_contacts
 from pipeline.config import REPO_ROOT
@@ -153,7 +153,15 @@ def publish_p1(today: date, since: date) -> dict:
     facts, pending = [], []
     ev_keys = p1.DISPLAY_EVENTS
     pcols = ["sseid", "state", "status", "region", "cluster", "cell", "lane", "payment_lane", "com", "soh", "zoh",
-             "hoto_day", "days_since_hoto", "next_stage", "kw"] + ev_keys
+             "hoto_day", "days_since_hoto", "next_stage", "kw"] + ev_keys + ["permits", "cell_alloc_day"]
+    # D-143: open task 004 (Manual Cell Allocation), from the P2 job's open-tasks query: the day the oldest open one was created
+    cell_open: dict[str, int] = {}
+    cell_path = p2.RAW / "open_cell_alloc_tasks.json"
+    if cell_path.exists():
+        for t in json.load(open(cell_path, encoding="utf-8"))["rows"]:
+            sid, d = t.get("sseid"), day(ist_date(t.get("task_created_at")))
+            if sid and d is not None and (sid not in cell_open or d < cell_open[sid]):
+                cell_open[sid] = d
     for r in rows:
         enc = []
         for sid in stage_ids:
@@ -174,7 +182,8 @@ def publish_p1(today: date, since: date) -> dict:
         if r["pending_install"]:
             pending.append([safe_id(r["sseid"]), D("state", r["project_state"]), D("status", r["project_status"]), *base[:8],
                             day(r["hoto_on"]), r["days_since_hoto"], D("next_stage", r["next_pending_stage"]), r["project_size_kw"]]
-                           + [day(r["event_dates"][e]) for e in ev_keys])
+                           + [day(r["event_dates"][e]) for e in ev_keys]
+                           + [D("permits", r.get("permits") or "None"), cell_open.get(r["sseid"])])  # D-143 Yesterday cards
     stage_meta = [{"id": s["stage_id"], "name": s["stage_name"].replace("HOTO to ", ""), "start": s["start_event"],
                    "end": s["end_event"], "applies_to": s["applies_to"], "status": s["status"], "decision": s["decision"],
                    "notes": s["notes"]} for s in stages]
@@ -311,7 +320,7 @@ def main() -> int:
     except AttributeError:
         pass
     today = today_ist()
-    since = history_start(today)  # last FY start: needed for YTD vs last year (D-63)
+    since = history_start(today)  # last FY start or 13 months back, whichever is earlier, minus 30 days (D-63 YTD vs last year, D-67)
     trend_from = add_months(date(today.year, today.month, 1), -12)
     info_p2 = publish_p2(today, since)
     info_p1 = publish_p1(today, since)

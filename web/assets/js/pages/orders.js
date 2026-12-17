@@ -3,15 +3,15 @@
 // later, ~1 day before HOTO). HOTO = the project with the same SSE ID. Welcome call = RM verification checklist (task SC008, D-78 / D-91):
 // GTG = approved on the first attempt; NGTG sections / reasons from that first attempt. Orders not at HOTO yet take the lead's place (payment mode from the approved quote, D-130).
 //  1. Cluster table (All / BAU / Expansion) with its own filter row (State -> Cluster -> Payment mode, shared with graph 2, D-130):
-//     orders vs LMTD, HOTO, order -> HOTO P50 / P90, first-call GTG, calls per order, active pipeline (live) split by age, past P50
-//     (overlapping, D-131), cancelled.
-//  2. Trend: orders (bars) vs HOTO (dashed), month / week / day.
+//     orders vs LMTD, HOTO, order -> HOTO P50 / P90, first-call GTG, calls per order, active pipeline (live) split by days since
+//     the order: 0-3 / 4-7 / 8-15 / 15+ (D-143; Past P50, the P90 / 90-day columns and Cancelled MTD removed).
+//  2. Trend: orders (bars) vs HOTO (dashed), month / week / day; month on month as full months or MTD (D-143).
 //  3. Welcome call: first-call NGTG by checklist section, by cluster, and the top reasons.
 //  4. Where orders wait: cluster x lead stage (Booking Processing opens into design pending / done, D-131).
 //  5. Stage aging: days in the current lead stage, 0-3 / 3-5 / 5-7 / 7-10 / 10-15 / 15+ (D-131).
 //  6. RMs.  7. People.  8. Month on month (own State -> Cluster filter row, D-132).  9. Active pipeline list.
 import { el, dataTable, segmented, projectList } from "../ui.js";
-import { label, matcher, monthBounds, monthLabel, fmtDay } from "../data.js";
+import { label, matcher, monthBounds, monthKey, monthLabel, fmtDay } from "../data.js";
 import { fmtInt, tatSummary, percentile } from "../stats.js";
 import * as M from "../metrics.js";
 import { momTables, block, tierTable, openList, stageMatrix, daySpanOf, daySpanSwitch, peopleBoard, blockFilters } from "../layout.js";
@@ -49,7 +49,6 @@ export function render(main, { data, state, setState, ctx }) {
   const win = [ctx.cols.at(0).range[0], ctx.cols.at(-1).range[1]];
   const o2hIndia = o2h(f.facts, win);
   const limit = M.stuckLimit(o2hIndia, ctx);  // India, orders that reached HOTO in the last 6 full months (D-107 / D-111)
-  const p50All = o2hIndia.length >= 30 ? percentile(o2hIndia, 0.5) : null;  // D-131: 'Past P50' column
   const since = (x) => asOf - x[c.order_day];
   const late = (x) => limit != null && since(x) > limit;
   const old = (x) => since(x) > OLD;
@@ -68,27 +67,24 @@ export function render(main, { data, state, setState, ctx }) {
   // ---------------- 1 · cluster table (D-130: its own filter row, State → Cluster → Payment mode, shared with graph 2)
   const bf = blockFilters(state, setState, "order", f, filtered, { title: "Table 1 + graph 2" });
   const rows1 = rows.filter(bf.keep), open1 = waitAll.filter(bf.keep);
-  const drop1 = filtered.filter((x) => status(x) === "Dropped" && bf.keep(x) && inR(x[c.order_day], ctx.cur));
-  // active pipeline = every open order (not HOTO, not cancelled, lead in a booking / verification / RM-call stage), split by age
-  const ageOf = (x) => (old(x) ? 2 : late(x) ? 1 : 0);
-  const pastP50 = (x) => p50All != null && since(x) > p50All;  // D-131: overlaps the age columns on purpose
-  const AGES = [[`Within ${R}`, `Ordered up to ${dTxt(limit)} ago (${R} of order → HOTO, India, last 6 months)`],
-    [`Past ${R}, up to ${OLD} d`, `Ordered more than ${dTxt(limit)} and up to ${OLD} days ago`],
-    [`Over ${OLD} days`, `Ordered more than ${OLD} days ago and still open: probably dropped without being cancelled in the system`]];
-  const clusters = [...new Set([...rows1, ...open1, ...drop1].map(cl))].filter((k) => !SKIP.has(k));
-  const g1 = M.groupBy(rows1, cl), gOpen = M.groupBy(open1, cl), gDrop = M.groupBy(drop1, cl);  // one pass each, not one per cluster
+  // active pipeline = every open order (not HOTO, not cancelled, lead in a booking / verification / RM-call stage), split by
+  // days since the order (D-143: 0-3 / 4-7 / 8-15 / 15+ days replaced Past P50, the P90 / 90-day columns and Cancelled MTD)
+  const AGES = [[0, 3, "0–3 days"], [4, 7, "4–7 days"], [8, 15, "8–15 days"], [16, null, "More than 15 days"]];
+  const ageOf = (x) => { const a = since(x); return AGES.findIndex(([lo, hi]) => a >= lo && (hi == null || a <= hi)); };
+  const clusters = [...new Set([...rows1, ...open1].map(cl))].filter((k) => !SKIP.has(k));
+  const g1 = M.groupBy(rows1, cl), gOpen = M.groupBy(open1, cl);  // one pass each, not one per cluster
   const cRow = (name) => {
     const rs = g1(name), pipe = gOpen(name), cs = calls(rs, ctx.cur), t = tatSummary(o2h(rs, ctx.cur));
-    const o = orders(rs, ctx.cur), h = handed(rs, ctx.cur), dr = gDrop(name);
-    const a = [0, 1, 2].map((k) => pipe.filter((x) => ageOf(x) === k)), pp = pipe.filter(pastP50);
+    const o = orders(rs, ctx.cur), h = handed(rs, ctx.cur);
+    const a = AGES.map((_, k) => pipe.filter((x) => ageOf(x) === k));
     return { name, o, nO: o.length, lm: orders(rs, ctx.prevSame).length, h, nH: h.length, p50: t.p50, p90: t.p90, nC: cs.length, gtg: gtgPct(cs), att: perOrder(cs),
-      pipe, nP: pipe.length, a, a0: a[0].length, a1: a[1].length, a2: a[2].length, pp, nPP: pp.length, dr, nD: dr.length };
+      pipe, nP: pipe.length, a, a0: a[0].length, a1: a[1].length, a2: a[2].length, a3: a[3].length };
   };
-  const cRows = clusters.map(cRow).filter((r) => r.nO || r.nH || r.nP || r.nD);
+  const cRows = clusters.map(cRow).filter((r) => r.nO || r.nH || r.nP);
   const ageCell = (k) => (v, r) => {
     const n = r[`a${k}`] || 0;
     if (!n) return el("span", { class: "count", text: "0" });
-    return el("span", { class: "split-cell" }, [r.footer ? fmtInt(n) : btn(r.a[k], `${r.name} · ${AGES[k][0].toLowerCase()}`), el("small", { text: pctTxt(r.nP ? (100 * n) / r.nP : null) })]);
+    return el("span", { class: "split-cell" }, [r.footer ? fmtInt(n) : btn(r.a[k], `${r.name} · active pipeline, ordered ${AGES[k][2].toLowerCase()} ago`), el("small", { text: pctTxt(r.nP ? (100 * n) / r.nP : null) })]);
   };
   const cols = [
     { key: "name", label: "Cluster" },
@@ -99,38 +95,41 @@ export function render(main, { data, state, setState, ctx }) {
     { key: "p90", label: "Order → HOTO P90", num: true, tip: "Orders that reached HOTO this month: days from the order", fmt: dTxt },
     { key: "gtg", label: "First-call GTG", num: true, tip: "RM welcome calls first saved this month that were approved on the first attempt", fmt: (v, r) => pill(v, r.nC) },
     { key: "att", label: "Calls / order", num: true, tip: "RM checklist attempts per order, for first calls this month", fmt: (v) => (v == null ? "–" : v.toFixed(2)) },
-    { key: "nP", label: "Active pipeline", num: true, tip: "Every open order now: not at HOTO yet, not cancelled, lead in a booking / verification / RM-call stage (any age) = the next three columns",
+    { key: "nP", label: "Active pipeline", num: true, tip: "Every open order now: not at HOTO yet, not cancelled, lead in a booking / verification / RM-call stage (any age) = the four age columns after it",
       fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.pipe, `${r.name} · active pipeline`)) },
-    { key: "nPP", label: "Past P50", num: true, tip: `Open orders ordered more than ${dTxt(p50All)} ago (P50 of order → HOTO, India, last 6 months), any age · it overlaps 'Past ${R}' and 'Over ${OLD} days', so the columns no longer add up`,
-      fmt: (v, r) => (!v ? el("span", { class: "count", text: "0" }) : el("span", { class: "split-cell" }, [r.footer ? fmtInt(v) : btn(r.pp, `${r.name} · past P50`), el("small", { text: pctTxt(r.nP ? (100 * v) / r.nP : null) })])) },
-    ...AGES.map(([name, tip], k) => ({ key: `a${k}`, label: name, num: true, tip, fmt: ageCell(k) })),
-    { key: "nD", label: "Cancelled MTD", num: true, tip: "Orders closed this month that were cancelled or rejected before HOTO", fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.dr, `${r.name} · cancelled ${ctx.curText}`)) },
+    ...AGES.map(([lo, hi, name], k) => ({ key: `a${k}`, label: name, num: true, tip: `Active pipeline ordered ${hi == null ? `more than ${lo - 1}` : `${lo}–${hi}`} days ago (days since the order, to today) · small = share of the active pipeline`, fmt: ageCell(k) })),
   ];
   const totalOf = (rs, name) => {
     const sub = rs.flatMap((r) => g1(r.name)), s = (k) => rs.reduce((a, r) => a + (r[k] || 0), 0);
     const t = tatSummary(o2h(sub, ctx.cur)), cs = calls(sub, ctx.cur);
-    return { footer: true, name, nO: s("nO"), lm: s("lm"), nH: s("nH"), p50: t.p50, p90: t.p90, nC: cs.length, gtg: gtgPct(cs), att: perOrder(cs), nP: s("nP"), nPP: s("nPP"), a0: s("a0"), a1: s("a1"), a2: s("a2"), nD: s("nD") };
+    return { footer: true, name, nO: s("nO"), lm: s("lm"), nH: s("nH"), p50: t.p50, p90: t.p90, nC: cs.length, gtg: gtgPct(cs), att: perOrder(cs), nP: s("nP"), a0: s("a0"), a1: s("a1"), a2: s("a2"), a3: s("a3") };
   };
   const sumParts = (t) => [el("span", {}, ["Orders ", el("b", { text: fmtInt(t.nO) })]), el("span", {}, ["Active pipeline ", el("b", { text: fmtInt(t.nP) })]),
     t.gtg == null ? null : el("span", { class: `pill ${gtgTone(t.gtg)}`, text: `${pctTxt(t.gtg)} first-call GTG` })];
   const allT = totalOf(cRows, "All clusters");
   main.append(block(1, "Orders by cluster", `${ctx.curText} · ${ctx.curRange} · order = lead order date · active pipeline live · click a count for its orders${bf.note}`,
     bf.node,
-    el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nO)} orders · ${fmtInt(allT.nH)} HOTO (order → HOTO P50 ${dTxt(allT.p50)}, P90 ${dTxt(allT.p90)}) · first-call GTG ${pctTxt(allT.gtg)} of ${fmtInt(allT.nC)} welcome calls · active pipeline ${fmtInt(allT.nP)} (${fmtInt(allT.nPP)} past P50 ${dTxt(p50All)}): ${fmtInt(allT.a0)} within ${dTxt(limit)}, ${fmtInt(allT.a1)} past it up to ${OLD} days, ${fmtInt(allT.a2)} over ${OLD} days (probably dropped) · ${fmtInt(allT.nD)} cancelled this month` }),
+    el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nO)} orders · ${fmtInt(allT.nH)} HOTO (order → HOTO P50 ${dTxt(allT.p50)}, P90 ${dTxt(allT.p90)}) · first-call GTG ${pctTxt(allT.gtg)} of ${fmtInt(allT.nC)} welcome calls · active pipeline ${fmtInt(allT.nP)} by days since the order: ${AGES.map(([lo, hi], k) => `${hi == null ? `${lo - 1}+` : `${lo}–${hi}`} d: ${fmtInt(allT[`a${k}`])}`).join(" · ")}` }),
     tierTable({ rows: cRows, cols, totalOf, sumParts, tier: state.tier, onTier: (v) => setState({ tier: v }), sortKey: "nO", sortDir: -1 })));
 
   // ---------------- 2 · trend: orders vs HOTO (D-130: follows the filter row of table 1; it replaced the graph's own cluster picker)
   const gRows = rows1;
   const grain = ["mom", "wow", "dod"].includes(state.orderGrain) ? state.orderGrain : "mom";
+  const momMtd = state.orderMoM === "mtd";
   const byDay = (field) => { const mp = new Map(); for (const x of gRows) { const d = x[c[field]]; if (d != null) mp.set(d, (mp.get(d) || 0) + 1); } return mp; };
   const oDay = byDay("order_day"), hDay = byDay("hoto_day");
   const labels = [], os = [], hs = [];
   const add = (lbl, a, b) => { let o1 = 0, h1 = 0; for (let d = a; d <= b; d++) { o1 += oDay.get(d) || 0; h1 += hDay.get(d) || 0; } labels.push(lbl); os.push(o1); hs.push(h1); };
   if (grain === "dod") for (let d = last - (daySpanOf(state) - 1); d <= last; d++) add(fmtDay(d).slice(0, 6), d, d);
   else if (grain === "wow") for (let w = 11; w >= 0; w--) { const b = last - 7 * w, a = b - 6; add(`${fmtDay(a).slice(0, 6)}–${fmtDay(b).slice(0, 6)}`, a, b); }
-  else for (const k of M.trendMonths(data.meta)) { const [a, b] = monthBounds(k); if (a > last) continue; add(monthLabel(k) + (b > last ? " (MTD)" : ""), a, Math.min(b, last)); }
-  main.append(block(2, "Orders vs HOTO", `Bars = orders closed, dashed line = HOTOs · when the line sits below the bars, the wait for HOTO grows · follows the filters above table 1${bf.note}`,
-    box([el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["mom", "Month on month"], ["wow", "Week on week"], ["dod", "Day on day"]], grain, (v) => setState({ orderGrain: v }), "Grain"), grain === "dod" ? daySpanSwitch(state, setState) : null]),
+  else {  // D-143: full months (this month to date), or every month cut at the same day of the month as this one (MTD)
+    const dom = last - monthBounds(monthKey(last))[0];  // 0-based day of the month of the last complete day
+    for (const k of M.trendMonths(data.meta)) { const [a, b] = monthBounds(k); if (a > last) continue;
+      if (momMtd) add(`${monthLabel(k)} (1–${Math.min(dom, b - a) + 1})`, a, Math.min(a + dom, b, last)); else add(monthLabel(k) + (b > last ? " (MTD)" : ""), a, Math.min(b, last)); }
+  }
+  main.append(block(2, "Orders vs HOTO", `Bars = orders closed, dashed line = HOTOs · when the line sits below the bars, the wait for HOTO grows${grain === "mom" && momMtd ? ` · every month cut at day ${last - monthBounds(monthKey(last))[0] + 1}` : ""} · follows the filters above table 1${bf.note}`,
+    box([el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["mom", "Month on month"], ["wow", "Week on week"], ["dod", "Day on day"]], grain, (v) => setState({ orderGrain: v }), "Grain"),
+      grain === "mom" ? segmented([["full", "Full months"], ["mtd", "MTD"]], momMtd ? "mtd" : "full", (v) => setState({ orderMoM: v }), "Months") : null, grain === "dod" ? daySpanSwitch(state, setState) : null]),
       comboChart(labels, { label: "Orders", data: os, color: "--series-1" }, { label: "HOTO", data: hs, color: "--series-2" }, { yFormat: (v) => fmtInt(v), height: 290 })])));
 
   // ---------------- 3 · welcome call: first-call NGTG by section and reason
@@ -247,6 +246,6 @@ export function render(main, { data, state, setState, ctx }) {
   main.insertBefore(block(7, "People: COM / SOH / ZOH / AD / AVP", `${ctx.curText} · ${ctx.curRange} · pick a level and a metric: leaderboard / laggerboard on that metric (counts on the change vs the same days last month, rates and TATs on their value; people with little volume left out), every metric in the table below · AD / AVP once the mapping is shared`,
     peopleBoard(metrics, ctx, pSrc, { state, setState, page: "order" })), listBlock);  // D-126
   // D-132 / D-139: the State -> Cluster filter row now comes with every month on month (same saved choice, key orderMom)
-  main.insertBefore(block(8, "Month on month", "Month to date and full months · orders by order date, HOTOs and TATs by the date the step finished · welcome calls from Jun 2026",
+  main.insertBefore(block(8, "Month on month", "Month to date and full months · orders by order date, HOTOs and TATs by the date the step finished · welcome calls from Jul 2026",
     momTables(metrics, ctx, pSrc, { state, setState, filterKey: "orderMom" })), listBlock);
 }

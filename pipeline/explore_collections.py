@@ -32,7 +32,7 @@ PHONE = re.compile(r"(?<![0-9A-Fa-f])(?:\+?91[- ]?)?[6-9][0-9]{9}(?![0-9A-Fa-f])
 
 
 def redact(sql: str) -> str:
-    """Saved SQL is committed: mask email addresses and Indian mobile-number-like literals (D-18, no PII in the repo)."""
+    """Saved SQL may be versioned later (local only while the D-115 block stands): mask email addresses and Indian mobile-number-like literals (D-18, no PII in the repo)."""
     return PHONE.sub("<number redacted>", EMAIL.sub("<email redacted>", sql or ""))
 
 
@@ -78,7 +78,7 @@ def theme_of(name: str) -> str:
 
 
 def write_index(catalogue: dict) -> Path:
-    """One row per question: a browsable, PII-free index committed with the docs."""
+    """One row per question: a browsable, PII-free index kept with the docs (local only, D-115)."""
     import csv
     INDEX_CSV.parent.mkdir(parents=True, exist_ok=True)
     with INDEX_CSV.open("w", encoding="utf-8", newline="") as fh:

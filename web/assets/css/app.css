@@ -1,10 +1,6 @@
-/* Ops Dashboard styles (v0.6).
-   SolarSquare brand (Brand Guidelines 2025, D-69): deep blue #131CA2 is the accent; sky blue #00BDFF (logomark) and
-   yellow #FFC100 are highlights only (too light for text on white). Poppins (brand secondary font) for titles and big
-   numbers, DM Sans for body text and tables (Fieldwork, the primary brand font, needs licensed web files).
-   Chart colours stay on the validated dataviz palette (slots 1-3 validated all-pairs in light + dark).
-   Contrast: #131CA2 on white 12.2:1; dark-mode accent #515AEC with white text 5.2:1; ink #A9AEF7 on dark 7:1;
-   badge #131CA2 on #FFC100 7.5:1. */
+/* Ops Dashboard styles. V3 look (D-110, after the Referral Dashboard): warm off-white, white cards, dark header band with
+   amber (#f59e0b) highlights, blue accent #1a56db, DM Sans text, DM Mono numbers. Chart series 1-5 plus a neutral context
+   colour (4 and 5 added in D-139). The D-69 brand colours and Poppins are no longer used; the tokens below are the truth. */
 
 :root {
   color-scheme: light;
@@ -377,7 +373,7 @@ details.ms[open] > summary::after { content: "▴"; }
 .ms-opt:hover { background: var(--surface-2); }
 .ms-opt input { accent-color: var(--accent); }
 
-/* list filters (D-104): Cluster / Lane / Cell inside every project list */
+/* list filters (D-104): Cluster / Lane / Cell / Late inside project lists (only columns with 2+ values) */
 .facet-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 .facet-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-right: 2px; }
 details.facet { position: relative; }
@@ -393,7 +389,7 @@ details.facet.on .facet-val { color: var(--accent-ink); }
 .facet-pop.flip { left: auto; right: 0; }  /* opens leftwards near the right edge */
 .facet-n { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-/* cluster x stage (D-105): count, past-P90 count, tint by share past P90 */
+/* cluster x stage (D-105, D-125): late count (big), 'of N · share' below, tint by share late */
 table.data.stage-matrix td.sm { text-align: right; white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
 table.data.stage-matrix td.sm:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
 table.data.stage-matrix td.sm .sm-late { display: block; font-size: 11px; color: var(--text-2); }
@@ -451,6 +447,9 @@ table.data.stage-matrix tr.total-row td { font-weight: 700; border-top: 2px soli
 .delta.small { font-size: 11px; padding: 1px 6px; margin-left: 6px; }
 .day-tile .m-prev { display: flex; align-items: center; flex-wrap: wrap; }
 .day-plan b.good { color: var(--good-text); } .day-plan b.warn { color: #b7791f; } .day-plan b.bad { color: var(--bad-text); }
+/* D-143: the cluster table has a column per card (16), so it keeps natural widths and scrolls sideways, cluster pinned */
+.day-cl table.data { width: max-content; min-width: 100%; }
+.day-cl table.data th, .day-cl table.data td { white-space: nowrap; }
 .day-cl table.data td:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; font-weight: 500; }
 .day-cl table.data th:first-child { left: 0; z-index: 3; }
 .day-cl table.data tr.total-row td:first-child { background: var(--surface-2); z-index: 2; }

@@ -1,4 +1,6 @@
 -- =============================================================================
+-- D-140: a full refresh answers this file from projects_stack.sql. This file stays the definition and the
+--        fallback: change it and make the same change in projects_stack.sql.
 -- Extract: project dimension, one row per non-deleted project (shared by P1 and later sections)
 -- Grain     : project (sseid)
 -- Rules     : D-36 COM / SPO = cell roles, all names comma-separated

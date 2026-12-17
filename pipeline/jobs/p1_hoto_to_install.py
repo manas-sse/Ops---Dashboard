@@ -5,10 +5,10 @@ Usage (from the repo root):
     python -m pipeline.jobs.p1_hoto_to_install --reuse    # recompute from the last raw extract
 
 Stages come from config/seed/stages.csv (section 'P1 ...') and events from config/seed/events.csv (D-43).
-A stage whose event has no definition yet (e.g. 'Payment 1 collected', OQ-47) is reported as not defined.
+A stage whose event has no definition yet (empty ref in events.csv) is reported as not defined; every P1 stage is defined today.
 
 Rules: D-58 cohort = HOTO date; D-40 stage definitions; D-34 HOTO / installation; D-42 later-cancelled toggle;
-       D-36 / D-50 people; D-37 region; D-38 lane; D-07 calendar days; D-06 10-day buckets; D-20 / D-47 windows.
+       D-36 / D-50 people; D-37 region; D-95 lane; D-07 calendar days; D-06 10-day buckets; D-20 / D-47 windows.
 Writes data/marts/p1/*.json (git-ignored).
 """
 from __future__ import annotations
@@ -50,7 +50,7 @@ MART = REPO_ROOT / "data/marts/p1"
 ALIVE = ("active", "on-hold", "seeking-cancellation")
 LATER_CANCELLED = ("cancelled", "on-hold", "seeking-cancellation")
 HOTO_AGING = [(0, 15, "0-15 days"), (16, 30, "16-30 days"), (31, 45, "31-45 days"), (46, 60, "46-60 days"),
-              (61, 90, "61-90 days"), (91, None, ">90 days")]  # provisional, OQ-59
+              (61, 90, "61-90 days"), (91, None, ">90 days")]  # D-60
 DIMENSIONS = ["region", "city", "cell", "lane", "payment_lane", "com", "soh", "zoh"]
 DISPLAY_EVENTS = ["E_HOTO", "E_BILLCORR_START", "E_BILLCORR_DONE", "E_CX_DESIGN", "E_SANCTION", "E_P1_COLLECTED", "E_RTI", "E_P1_REFLECTED",
                   "E_ERP_RAISED", "E_INSTALL_PLANNED", "E_MATERIAL", "E_INSTALL_DONE", "E_P2_REFLECTED"]
@@ -60,14 +60,19 @@ def cohort_start(today: date) -> date:
     return add_months(date(today.year, today.month, 1), -12)  # 13 HOTO months incl. the current one
 
 
+def task_keys() -> list[str]:
+    """Task keys this page's events need (config/seed/events.csv and stages.csv)."""
+    events, stages = load_events(), load_stages("P1")
+    wanted = {s["start_event"] for s in stages} | {s["end_event"] for s in stages} | set(DISPLAY_EVENTS)
+    return needed_keys(events, wanted)
+
+
 # ----------------------------------------------------------------------------- extract
 def extract(today: date) -> tuple[list[dict], dict, str]:
     client = MetabaseClient(require("METABASE_URL"), require("METABASE_API_KEY"), timeout=600)
     projects = client.export_sql(DB_ID, strip_comments(SQL_PROJECTS.read_text(encoding="utf-8")))
     print(f"extract project_dim: {len(projects):,} projects")
-    events, stages = load_events(), load_stages("P1")
-    wanted = {s["start_event"] for s in stages} | {s["end_event"] for s in stages} | set(DISPLAY_EVENTS)
-    keys = needed_keys(events, wanted)
+    keys = task_keys()
     since = history_start(today)  # covers last-FY comparisons (D-63), not just the 13 trend months
     ids = [p["project_id"] for p in projects
            if (ist_date(p.get("hoto_at")) or date.min) >= since or p.get("project_state") in ALIVE]
@@ -316,7 +321,7 @@ def main(argv: list[str] | None = None) -> int:
                     "applies_to": s["applies_to"], "status": s["status"]} for s in stages],
         "rows": {"projects_in_scope": len(rows), "pending_install": pipe["total"]},
         "data_quality": dq,
-        "rules": ["D-58", "D-40", "D-34", "D-42", "D-36", "D-50", "D-37", "D-38", "D-07", "D-06", "D-20", "D-47"],
+        "rules": ["D-58", "D-40", "D-34", "D-42", "D-36", "D-50", "D-37", "D-95", "D-07", "D-06", "D-20", "D-47"],
     }
     write_json(MART / "meta.json", meta)
     write_json(MART / "cohorts.json", cohorts)

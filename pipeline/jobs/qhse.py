@@ -4,7 +4,7 @@ Usage (from the repo root):
     python -m pipeline.jobs.qhse            # extract fresh data from Metabase
     python -m pipeline.jobs.qhse --reuse    # recompute from the last raw extract
 Rules (docs/metrics/qhse.md): D-71 audited = task 046 done, closure TAT = 046 -> 051, open aging = days since audit;
-PP / severity / risk flag / status as Metabase Q-5424 (O-13, O-14); D-07 calendar days; IST dates (D-34); D-49 IC.
+PP / severity / risk flag / status as Metabase Q-5424 (O-13, O-14); D-07 calendar days; IST dates (D-34); D-134 IC (who completed 039B, as Q-5424).
 D-139: IC audit / backend audit dates, 'quality audit required' and the audit(s) that raised each PP (aud bits: AUD_*).
 Writes data/marts/qhse/summary.json (git-ignored). Reconciliation with the QHSE sheet: docs/reconciliation/qhse.md.
 """

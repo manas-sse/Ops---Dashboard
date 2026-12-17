@@ -9,7 +9,7 @@ Usage (from the repo root):
     python -m pipeline.probe_metabase 2259 5896 517 1529 4039
 
 Writes:
-    sql/metabase/q<ID>_<slug>.sql          SQL snapshot of each question (committed: logic is documentation)
+    sql/metabase/q<ID>_<slug>.sql          SQL snapshot of each question (local only while the D-115 block is in .gitignore)
     data/raw/metabase/q<ID>_card.json      full question definition from Metabase   (git-ignored)
     data/raw/metabase/q<ID>_sample.json    columns + sample rows                    (git-ignored: customer data)
     data/raw/metabase/probe_summary.json   what was found, per question             (git-ignored)

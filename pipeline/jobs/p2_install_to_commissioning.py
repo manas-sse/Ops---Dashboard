@@ -32,7 +32,7 @@ from pipeline.common.dims import ClusterFiller, canon_region, lane as plan_lane
 from pipeline.common.dates import IST, add_months, fy_label, ist_date, month_key, parse_ts, ten_day_bucket, today_ist, windows
 from pipeline.common.stats import tat_summary
 from pipeline.config import REPO_ROOT, require
-from pipeline.extract.metabase import MetabaseClient
+from pipeline.extract.metabase import MetabaseClient, MetabaseError
 from pipeline.probe_metabase import write_json
 from pipeline.run_sql import strip_comments
 
@@ -44,10 +44,8 @@ MART = REPO_ROOT / "data/marts/p2"
 SEED_TASKS = REPO_ROOT / "config/seed/task_milestones.csv"
 SEED_SUBSTAGES = REPO_ROOT / "config/seed/p2_commissioning_substages.csv"
 SEED_OVERRIDES = REPO_ROOT / "config/seed/p2_task_substage_overrides.csv"  # Pan India's own task -> sub-stage map
-# D-48: CT's manual Sub-Reasons from Pan India Commissioning > CT Working ("sseid|reason" per line).
-# INTERIM: pulled through the signed-in browser. Replace with a Sheets reader (service account) in the pipeline.
-# Interim copy of the Pan India sheet's CT reasons (SSE ID | reason, D-48), kept in config/seed so the daily GitHub run has it
-# (D-114); the old local path is the fallback.
+# D-48: CT's manual Sub-Reasons from Pan India Commissioning > CT Working ("sseid|reason" per line). A hand copy kept in
+# config/seed so the daily GitHub run has it (D-114); no code reads the sheet itself. The old local path is the fallback.
 CT_REASONS = REPO_ROOT / "config/seed/ct_reasons_interim.txt"
 if not CT_REASONS.exists():
     CT_REASONS = REPO_ROOT / "data/raw/sheets/pan_india_ct_working_reasons.txt"
@@ -74,11 +72,31 @@ def extract() -> tuple[list[dict], list[dict], str]:
     template = strip_comments(SQL_TASKS.read_text(encoding="utf-8"))
     tasks: list[dict] = []
     t0 = time.time()
-    for i in range(0, len(safe), CHUNK):
-        in_list = ",".join(f"'{x}'" for x in safe[i:i + CHUNK])
-        tasks += client.export_sql(DB_ID, template.replace("{project_ids}", in_list))
-    print(f"extract open tasks: {len(tasks):,} rows for {len(safe):,} pending projects in {time.time() - t0:.1f}s")
+    in_list = lambda part: ",".join(f"('{x}')" for x in part)  # VALUES rows
+    try:  # D-140: one query for every pending project (each query reads the whole task table)
+        if safe:
+            tasks = client.export_sql(DB_ID, template.replace("{project_values}", in_list(safe)))
+    except MetabaseError as exc:
+        # only the error kind: an error page can name the Metabase host, and the run logs are public (D-115)
+        kind = re.search(r"HTTP \d+|cannot reach Metabase|not JSON|export failed", str(exc))
+        print(f"extract open tasks: the one query failed ({kind.group(0) if kind else 'error'}); using {CHUNK}-project chunks")
+        tasks = []
+        for i in range(0, len(safe), CHUNK):
+            tasks += client.export_sql(DB_ID, template.replace("{project_values}", in_list(safe[i:i + CHUNK])))
+    # D-143: the query also returns every open task 004 (Manual Cell Allocation) on any project, for Yesterday's
+    # "Cell allocation > 2 days" card. Split those off (de-duplicated: the chunked fallback returns them once per chunk).
+    pending_ids = set(safe)
+    cell, seen = [], set()
+    for t in tasks:
+        if str(t.get("key")) == "004":
+            k = (t.get("project_id"), t.get("task_created_at"))
+            if k not in seen:
+                seen.add(k)
+                cell.append({"project_id": t.get("project_id"), "sseid": t.get("sseid"), "task_created_at": t.get("task_created_at")})
+    tasks = [t for t in tasks if t.get("project_id") in pending_ids]
+    print(f"extract open tasks: {len(tasks):,} rows for {len(safe):,} pending projects, {len(cell):,} open cell allocation tasks in {time.time() - t0:.1f}s")
     extracted_at = datetime.now(IST).isoformat(timespec="seconds")
+    write_json(RAW / "open_cell_alloc_tasks.json", {"extracted_at": extracted_at, "row_count": len(cell), "rows": cell})
     write_json(RAW / "p2_installed_projects.json", {"extracted_at": extracted_at, "row_count": len(projects), "rows": projects})
     write_json(RAW / "p2_pending_open_tasks.json", {"extracted_at": extracted_at, "row_count": len(tasks), "rows": tasks})
     return projects, tasks, extracted_at
@@ -139,7 +157,7 @@ def transform(rows: list[dict], today: date) -> tuple[list[dict], dict]:
             "project_status": r.get("project_status"), "region": region, "city": (r.get("city") or "").strip() or "Unknown", "cluster": cf(r),
             "cell": r.get("cell_name") or "No cell", "com": names(r.get("com"), r.get("spo")) or "Not mapped",
             "soh": names(r.get("soh")) or "Not mapped", "zoh": names(r.get("zoh")) or "Not mapped",
-            "ic": (r.get("ic_name") or "").strip() or "Not mapped", "vendor": (r.get("vendor") or "").strip() or "Not mapped",  # D-129
+            "ic": (r.get("ic_name") or "").strip() or "Not mapped", "vendor": (r.get("vendor") or "").strip() or "Not mapped",  # D-129; IC = who completed 039B (D-134)
             "lane": lane, "payment_lane": r.get("payment_lane") or "UNKNOWN",
             "project_size_kw": r.get("project_size_kw"), "subsidy_type": r.get("subsidy_type"),
             "installed_on": inst, "commissioned_on": comm, "hoto_on": ist_date(r.get("hoto_at")),
@@ -313,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
                  "pending": pending["total"], "open_tasks": len(tasks)},
         "data_quality": {**dq, "open_tasks_without_milestone": sum(unmapped.values()),
                          "top_unmapped_open_tasks": dict(unmapped.most_common(10))},
-        "rules": ["D-34", "D-35", "D-36", "D-37", "D-38", "D-41", "D-42", "D-47", "D-48", "D-50", "D-07", "D-06", "D-20"],
+        "rules": ["D-34", "D-35", "D-36", "D-37", "D-95", "D-41", "D-42", "D-47", "D-48", "D-50", "D-07", "D-06", "D-20"],
     }
     write_json(MART / "meta.json", meta)
     write_json(MART / "closed.json", closed)

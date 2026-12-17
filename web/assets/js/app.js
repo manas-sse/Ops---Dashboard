@@ -1,4 +1,4 @@
-// App shell: collapsible left navigation, sticky top bar (month picker + filter chips + Filters button),
+// App shell: collapsible left navigation, sticky top bar (Plan and Stuck switches, month or day picker, filter chips, Filters button),
 // right-side filter drawer (D-64), router and global state. Pages use the month layout (D-81).
 import { loadAll, FILTER_DIMS, DIM_LABELS, monthKey, monthLabel, asList, fmtDay, dayFromISO, isoOfDay, weekdayOf, planView } from "./data.js";
 import { el, icon } from "./ui.js";
@@ -42,23 +42,23 @@ const NAV = [
 ];
 const STORE_KEY = "opsdash.state.v3";
 const defaults = () => ({
-  month: null,  // null = current month (D-67: every visit opens on the current month)
+  month: null,  // null = the month of the last complete day (D-97: every visit opens there)
   filters: Object.fromEntries(FILTER_DIMS.map((d) => [d, []])),  // multi-select: list of labels per dim, empty = all
   hideCancelled: false,
   p1State: "all", p2State: "all", level: "cluster", rank: {}, qhseBase: "audited", qhsePP: "physical",
-  p1StageView: "ours", stageHold: false,
+  p1StageView: "ours", stageHold: false,  // cluster x stage (D-105): our stages or OMS status; active only or + on-hold
   day: null,  // Yesterday page (D-108): null = yesterday; not restored between visits
   planMode: "base",  // D-110: install plan shown everywhere: "base" or "aggr"
   daySpan: 30,  // D-117: days in the Day view of trend charts: 30, 60 or 90
   momLane: "all",  // D-118: lane shown in the month-on-month tables: "all" or one lane label
   tier: "all",  // D-116: cluster tables show "all", "bau" or "exp" clusters (switch above each table)
-  stuckRule: "p90",  // D-111: how 'stuck' is judged everywhere: "p90" (India P90) or "p50x2" (2 x India P50)  // cluster x stage (D-105): our stages or OMS status; active only or + on-hold
+  stuckRule: "p90",  // D-111: how 'stuck' is judged everywhere: "p90" (India P90) or "p50x2" (2 x India P50)
 });
 
 function loadState() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
-    // the month is not restored: every visit opens on the current month (D-67)
+    // the month is not restored: every visit opens on the month of the last complete day (D-97)
     if (s) {
       const filters = Object.fromEntries(FILTER_DIMS.map((d) => [d, asList((s.filters || {})[d])]));  // old single values -> one-item lists
       return { ...defaults(), ...s, month: null, day: null, level: s.level === "city" ? "cluster" : (s.level || "cluster"), filters };
@@ -287,7 +287,7 @@ function render() {
       el("button", { type: "button", "aria-pressed": String(mode === k), text: t, onclick: () => { if (mode !== k) setState({ planMode: k }); } }))),
   ]);
   if (p.daily) {
-    // D-108: one day, yesterday by default; any complete day in the data
+    // D-108: one day, yesterday by default; any complete day from the 8th day of the data on
     const maxDay = data.meta.as_of_day - 1, minDay = (data.meta.since_day || maxDay - 365) + 7;
     const day = Math.min(maxDay, Math.max(minDay, state.day ?? maxDay));
     ctx.day = day;
@@ -341,7 +341,7 @@ async function init() {
   const m = data.meta;
   const ext = (m.sections.p1.extracted_at || "").replace("T", " ").slice(0, 16);
   $("asof").textContent = `Data as of ${ext} IST · ${m.fy}`;
-  $("footer-src").textContent = `Source: Metabase (SolarSquare DB) · published ${m.generated_at.replace("T", " ").slice(0, 16)}`;
+  $("footer-src").textContent = `Source: Metabase (SolarSquare DB) and the install plan / MOP sheet copies · published ${m.generated_at.replace("T", " ").slice(0, 16)}`;
   window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
   if (!location.hash) location.hash = "#/overview";
   render();

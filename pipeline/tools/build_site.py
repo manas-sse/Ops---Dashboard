@@ -12,10 +12,10 @@ What goes in dist/site/:
                                     carries the noindex and no-referrer tags itself)
   robots.txt                        disallow all crawlers
 The daily GitHub Actions job (.github/workflows/daily-refresh.yml, D-114) runs this and publishes dist/site on GitHub Pages.
-The placeholder exists so the very first upload carries no data: upload it, put Cloudflare Access in front of the
-site, check the login works, and only then upload dist/site/. Steps: docs/deploy/cloudflare.md.
+--placeholder and --deploy are left over from the Cloudflare setup (D-89, retired by D-115); the daily job uses neither.
+History: docs/deploy/cloudflare.md; current deploy: docs/deploy/auto-refresh.md.
 
-Settings (optional, in .env):  CF_PAGES_PROJECT = the Pages project name (the site is https://<name>.pages.dev)
+Settings (optional, in .env):  CF_PAGES_PROJECT = the old Cloudflare Pages project name (only for the retired --deploy)
 dist/ is git-ignored. The live site is public for now (D-92): the build refuses data holding any email or phone number.
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ from pipeline.config import REPO_ROOT
 WEB = REPO_ROOT / "web"
 DIST = REPO_ROOT / "dist"
 DATA_FILES = ("meta", "p1", "p2", "qhse", "escalations", "subsidy", "nbfc", "psu", "orders", "plan")
-LIMIT_BYTES = 25 * 1024 * 1024  # Cloudflare Pages: max size of one file
+LIMIT_BYTES = 25 * 1024 * 1024  # 25 MB per file: Cloudflare Pages' old limit (D-89), kept as a size guard
 
 HEADERS = """/*
   X-Robots-Tag: noindex, nofollow
@@ -105,9 +105,9 @@ def deploy(folder: Path, project: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build the static-host folder (Cloudflare Pages)")
+    ap = argparse.ArgumentParser(description="Build the static-host folder (GitHub Pages, D-115)")
     ap.add_argument("--placeholder", action="store_true", help="build a one-page site with no data (first upload)")
-    ap.add_argument("--deploy", action="store_true", help="upload with wrangler after building (asks first)")
+    ap.add_argument("--deploy", action="store_true", help="old Cloudflare upload with wrangler (retired, D-115; asks first)")
     ap.add_argument("--project", default=os.environ.get("CF_PAGES_PROJECT", "").strip(), help="Pages project name")
     args = ap.parse_args(argv)
     out = build_placeholder() if args.placeholder else build_site()

@@ -9,7 +9,7 @@
 #   19:41 IST  evening backup: stops if the live data was generated at or after 17:30 IST today, otherwise refreshes
 # A backup reads the live site's data/meta.json first; if it can't read it, it refreshes.
 #
-# Secrets (repo Settings > Secrets and variables > Actions), added by Yash, never written anywhere else:
+# Secrets (repo Settings > Secrets and variables > Actions), added by the repo owner, never written anywhere else:
 #   METABASE_URL, METABASE_API_KEY   the same values as in the local .env
 # GitHub masks secret values in the run logs. The repo is public for now (D-115), so the logs are public too: the pipeline
 # prints only counts and percentiles, never project rows.
@@ -142,7 +142,7 @@ jobs:
         uses: actions/deploy-pages@v4
 
       # D-120: on 24 Nov a publish reported success but GitHub Pages kept serving the old build. This step reads the live site
-      # until it shows this run's data; if it doesn't within 12 minutes the run turns red (GitHub emails the repo owner).
+      # until it shows this run's data; if it doesn't within 12 minutes the run turns red (GitHub emails whoever last changed the schedule lines, or started the run).
       # Browsers and GitHub's cache can hold a file for up to 10 minutes, hence the 12.
       - name: Check the live site shows the new data
         env:

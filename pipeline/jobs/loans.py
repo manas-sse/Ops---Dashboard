@@ -95,6 +95,11 @@ def psu_step(stage: str | None) -> str:
     return "Portal application" if stage.startswith("loan-") else "Other"
 
 
+def task_keys() -> list[str]:
+    """Task keys this page's events need (config/seed/events.csv)."""
+    return needed_keys(load_events(), set(EVENTS))
+
+
 # ----------------------------------------------------------------------------- extract
 def extract(today: date) -> tuple[list, dict, list, str]:
     client = MetabaseClient(require("METABASE_URL"), require("METABASE_API_KEY"), timeout=600)
@@ -106,7 +111,7 @@ def extract(today: date) -> tuple[list, dict, list, str]:
     journey = q(read("loan_journey.sql").replace("{since}", since.isoformat()))
     ids = [p["project_id"] for p in projects if p.get("payment_lane") in ("NBFC", "PSU")
            and ((ist_date(p.get("hoto_at")) or date.min) >= since or p.get("project_state") in ALIVE)]
-    keys = needed_keys(load_events(), set(EVENTS))
+    keys = task_keys()
     comps = extract_completions(client, DB_ID, ids, keys)
     print(f"extract: {len(projects):,} projects, {len(lender):,} lender RFD rows, {len(journey):,} loan journeys, {len(ids):,} NBFC / PSU projects")
     at = datetime.now(IST).isoformat(timespec="seconds")

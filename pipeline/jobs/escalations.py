@@ -4,7 +4,7 @@ Usage (from the repo root):
     python -m pipeline.jobs.escalations            # extract fresh data from Metabase
     python -m pipeline.jobs.escalations --reuse    # recompute from the last raw extract
 Rules: D-75 population = LOB Operations, not merged, with an SSE ID, assigned group not 'CT Team' (matches the PAN India
-Escalation DB, docs/reconciliation/escalations.md); all levels shown, L1 separate, L2-L5 + Red Alert = true escalations.
+Escalation DB, docs/reconciliation/escalations.md); all levels shown, L1 separate, L3-L5 + Red Alert = true escalations (D-143; L2 until then).
 Closure TAT and aging buckets as Metabase Q-1767 (the CX ticket report): closed time - created time, IST dates
 (calendar days, G-02); buckets 0-3, 4-7, 8-15, 16-30, 31-60, 60+. Closed = closed_time, else resolved_time, else status 'Closed'.
 Writes data/marts/escalations/summary.json (git-ignored).
@@ -32,7 +32,7 @@ MART = REPO_ROOT / "data" / "marts" / "escalations"
 EXCLUDED_GROUPS = {"CT Team"}  # D-75
 AGING = [(0, 3, "0-3 d"), (4, 7, "4-7 d"), (8, 15, "8-15 d"), (16, 30, "16-30 d"), (31, 60, "31-60 d"), (61, None, "60+ d")]  # Q-1767
 LEVELS = ["L1 - New Escalation", "L2 - Repeat Escalation", "L3 - Founders", "L4 - Social Media", "L5 - Consumer Forum", "Red Alert", "QHSE", "(blank)"]
-TRUE_ESCALATION = {"L2 - Repeat Escalation", "L3 - Founders", "L4 - Social Media", "L5 - Consumer Forum", "Red Alert"}
+TRUE_ESCALATION = {"L3 - Founders", "L4 - Social Media", "L5 - Consumer Forum", "Red Alert"}  # D-143: L2 no longer counts
 
 
 def bucket(days: int | None) -> str | None:

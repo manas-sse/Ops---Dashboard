@@ -248,7 +248,7 @@ function monthBoundsOf(key) {
   return [Math.round((Date.UTC(y, m - 1, 1) - E) / D), Math.round((Date.UTC(y, m, 0) - E) / D)];
 }
 
-/** RTI -> installed P90 days (D-109), over ALL projects handed over in the last 6 full months (India-wide, like stageP90s). */
+/** RTI -> installed limit in days by the stuck rule (P90 or 2 x P50; D-109, D-111), over ALL projects handed over in the last 6 full months (India-wide, like stageP90s). */
 export function rtiInstallP90(data, ctx) {
   const f = data.p1, ci = f.ci, from = ctx.cols.at(0).range[0], to = ctx.cols.at(-1).range[1];
   const rti = (f.stages.find((s) => s.id === "F02") || {}).id, inst = (f.stages.find((s) => s.id === "F07") || f.stages.at(-1)).id;

@@ -1,7 +1,7 @@
 -- =============================================================================
 -- Extract: P2 Installation -> Commissioning, one row per installed project
 -- Grain     : project (sseid). Only projects with task 039B done (= installation completed, D-34).
--- Used by   : pipeline/metrics/p2_install_to_commissioning.py
+-- Used by   : pipeline/jobs/p2_install_to_commissioning.py
 -- Rules     : D-34 installation = MAX(timeCompleted) of usertask 039B with status 'done' (same as Q-517/1529/5896)
 --             D-35 commissioning = project.commissioning_date
 --             D-36 COM / SPO = cell roles, all names comma-separated

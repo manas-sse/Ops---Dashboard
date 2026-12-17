@@ -18,9 +18,10 @@ Tracking dashboard for SolarSquare Ops leadership: HOTO → installation → com
 
 ## Setup
 
-Requires **Python 3.10+**. No packages to install: the pipeline uses the standard library only.
+Requires **Python 3.10+**. No packages to install: the pipeline uses the standard library only (the two Excel builders in
+`pipeline/tools/`, config template and logic review, need `pip install openpyxl`).
 
-1. Copy `.env.example` to `.env`. A blank `.env` already exists locally.
+1. Copy `.env.example` to `.env` (a fresh clone has none).
 2. Fill in `METABASE_URL` and `METABASE_API_KEY`. `.env` is git-ignored; never commit it.
 
 ## Probe Metabase
@@ -31,9 +32,11 @@ Checks access and pulls each saved question's definition, SQL and a sample of ro
 python -m pipeline.probe_metabase 2259 5896
 ```
 
+It uses `METABASE_API_KEY`, so it reads only the questions that key's Metabase user can open.
+
 | Output | What | In git? |
 |---|---|---|
-| `sql/metabase/q<ID>_<name>.sql` | SQL behind each question (native, or compiled from a GUI question) | Yes |
+| `sql/metabase/q<ID>_<name>.sql` | SQL behind each question (native, or compiled from a GUI question) | No (local only while the repo is public, D-115) |
 | `data/raw/metabase/q<ID>_card.json` | Full question definition | No |
 | `data/raw/metabase/q<ID>_sample.json` | Columns + up to 2,000 sample rows | No (customer data) |
 | `data/raw/metabase/probe_summary.json` | Summary of the run | No |
@@ -62,7 +65,7 @@ python -m pipeline.run_all
 python -m pipeline.tools.build_share
 ```
 
-- Writes `dist/Ops_Dashboard_<published time>.html` (about 7 MB): one file with the code, styles and data inside. It opens by double-click in Chrome or Edge, with no server.
+- Writes `dist/Ops_Dashboard_<published time>.html` (about 35 MB with December 2026 data; it grows with the data): one file with the code, styles and data inside. It opens by double-click in Chrome or Edge, with no server.
 - It needs internet only for the font and Chart.js. It is a frozen snapshot: the sidebar shows "Data as of".
 - **Internal only:** it has SSE IDs and staff names and no login. Share inside SolarSquare only. `dist/` is git-ignored.
 
@@ -76,7 +79,8 @@ python -m pipeline.jobs.p2_install_to_commissioning
 python -m pipeline.jobs.p1_hoto_to_install
 ```
 
-- Extracts from Metabase, computes P2 metrics and writes `data/marts/p2/*.json` (git-ignored). Takes about 1 minute.
+- Each extracts from Metabase, computes its section and writes `data/marts/p2/` or `data/marts/p1/` (git-ignored), in a few
+  minutes. Other sections: `pipeline.jobs.qhse`, `escalations`, `subsidy`, `loans`, `orders`; `pipeline.run_all` runs them all.
 - Add `--reuse` to recompute from the last raw extract without querying Metabase.
 - Definitions and reconciliation: [`docs/metrics/p2-install-to-commissioning.md`](docs/metrics/p2-install-to-commissioning.md), [`docs/metrics/p1-hoto-to-install.md`](docs/metrics/p1-hoto-to-install.md).
 - What else can be built: [`docs/requirements/coverage-matrix.md`](docs/requirements/coverage-matrix.md).
@@ -87,7 +91,9 @@ python -m pipeline.jobs.p1_hoto_to_install
 python -m pipeline.tools.build_config_template
 ```
 
-This rebuilds `config/template/Ops_Dashboard_Config_v0.1.xlsx` from `config/seed/`. Import it into Google Drive once. After that, the Google Sheet is the source of truth. Spec: [`docs/config-sheet/README.md`](docs/config-sheet/README.md).
+This builds `config/template/Ops_Dashboard_Config_v0.1.xlsx` from `config/seed/` (needs openpyxl and a P2 raw extract). The
+Config sheet (D-44 / D-54) was never set up: the pipeline reads `config/seed/` directly, so edit those files. Spec:
+[`docs/config-sheet/README.md`](docs/config-sheet/README.md) (local only, D-115).
 
 ## Explore the database
 
@@ -101,26 +107,24 @@ python -m pipeline.run_sql sql/exploration/01_usertasks_status_mix.sql
 
 - `explore_schema` prints a table's columns from Metabase's metadata. No data is queried.
 - `run_sql` runs one read-only SELECT per file and saves results to `data/raw/exploration/` (git-ignored). The client refuses anything that isn't SELECT / WITH.
-- Exploration queries live in `sql/exploration/`, each with a comment saying why it exists.
+- Exploration queries live in `sql/exploration/`, each with a comment saying why it exists (in the full local copy only, D-115).
 
 ## Repo layout
 
 ```
-pipeline/            Python: extract → transform → metrics → marts
+pipeline/            Python, standard library: extract → compute → publish web/data
+  run_all.py         the one command the daily job runs (every job, then publish)
   config.py          reads settings from env / .env
-  common/            dates (IST, 10-day buckets, FY windows), stats (percentiles, TAT summary)
-  extract/metabase.py  Metabase API client (ad-hoc + bulk export)
-  extract/run_extracts.py  run extract SQL files, save raw
-  jobs/p2_install_to_commissioning.py  P2 job
-  tools/             builders for config seeds
-config/seed/         stage mapping + P2 sub-stage seeds (move to the Config Google Sheet later)
-sql/extract/         production extract queries (commented, PII-free)
-data/marts/          job outputs for the UI, git-ignored
-  probe_metabase.py  discovery probe (above)
-  explore_schema.py  table columns from Metabase metadata
-  run_sql.py         run read-only SQL files
-sql/metabase/        SQL snapshots of source Metabase questions (once access is granted)
-sql/exploration/     read-only discovery queries
-data/raw/            pulled data, git-ignored
-docs/                context, decisions, questions, sources, stage mapping
+  common/            dates, stats, dims (region, cluster, lane), stage_model (events / stages), privacy (contact scan)
+  extract/           metabase.py (API client), stacks.py (D-140 combined project query), run_extracts.py
+  jobs/              p1_hoto_to_install, p2_install_to_commissioning, qhse, escalations, subsidy, loans, orders
+  publish/web_data.py  writes web/data/*.json
+  tools/             build_site (daily build), serve, build_share, reconcile_qhse, Excel builders
+  probe_metabase.py, explore_schema.py, explore_collections.py, run_sql.py   discovery helpers
+sql/extract/         production extract queries (commented, no customer fields)
+config/seed/         seeds the pipeline reads: events, stages, task maps, Install Plan, HOTO MOP, CT reasons
+web/                 static dashboard; web/data/ is generated and git-ignored
+.github/workflows/   daily-refresh.yml
+data/raw/, data/marts/, dist/   generated, git-ignored
+Local only (D-115 block): docs/, CONTEXT.md, CHANGELOG.md, HANDOVER.md, sql/metabase/, sql/exploration/, config/template/
 ```

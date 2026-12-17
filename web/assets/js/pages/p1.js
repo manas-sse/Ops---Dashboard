@@ -116,7 +116,7 @@ export function render(main, { data, state, setState, ctx }) {
     el("span", {}, ["P50 ", el("b", { text: dCell(t.p50) })])];
   const allT = totalOf(cRows, "All clusters");
   const shareOf = (n) => (allT.nI ? `${Math.round((100 * n) / allT.nI)}%` : "–");
-  main.append(block(1, "HOTO → installation by cluster", `${ctx.curText} · ${ctx.curRange} · installs this month split by the month of their HOTO · TAT of projects installed this month · pipeline live (active) · cohort conversion (M0 / M1 / M2+ of each HOTO month) is on # of HOTOs · click a count for its projects${bf.note}`,
+  main.append(block(1, "HOTO → installation by cluster", `${ctx.curText} · ${ctx.curRange} · installs this month split by the month of their HOTO · TAT of projects installed this month · pipeline live (active) · cohort conversion (M0 / M1 / M2+ of each HOTO month) is in block 7 and on # of HOTOs · click a count for its projects${bf.note}`,
     bf.node,
     el("div", { class: "count", style: { margin: "0 0 8px" }, text: `All clusters: ${fmtInt(allT.nH)} HOTOs · ${fmtInt(allT.nI)} installs: ${fmtInt(allT.nM0)} from M0 HOTOs (${shareOf(allT.nM0)}), ${fmtInt(allT.nM1)} from M1 (${shareOf(allT.nM1)}), ${fmtInt(allT.nM2)} from M2+ (${shareOf(allT.nM2)}) · HOTO → install P50 ${dCell(allT.p50)} · ${fmtInt(allT.nP)} not installed: ${allT.nC == null ? "" : `${fmtInt(allT.nC)} crossed P90 (${dCell(allT.p90)}), `}${fmtInt(allT.nO)} over 90 days` }),
     tierTable({ rows: cRows, cols, totalOf, sumParts, tier: state.tier, onTier: (v) => setState({ tier: v }), sortKey: "nH", sortDir: -1 })));
@@ -311,7 +311,7 @@ export function render(main, { data, state, setState, ctx }) {
         return dataTable(lagView === "cum" ? cumCols : lagCols, lagRows, { sortKey: "name", sortDir: 1, maxHeight: 520, footer: lagTot });
       })])));
 
-  // ---------------- 6 · M0+M1 and M0+M1+M2 MTD of the last 5 months (D-135), every month cut at the same day; follows block 4's filters
+  // ---------------- 6 · M0, M0+M1 and M0+M1+M2 MTD of the last 5 months (D-135, M0 D-137), every month cut at the same day; follows block 4's filters
   main.append(block(6, "M0, M0+M1 and M0+M1+M2 MTD: last 5 months", `Every month cut at day ${cutN} · M0 MTD = the month's HOTOs of days 1–${cutN} installed by day ${cutN} ÷ those HOTOs · M0+M1 MTD = (last month's HOTOs installed in that month + in days 1–${cutN} of this month) ÷ last month's HOTOs · M0+M1+M2 MTD = (the HOTOs of two months back installed in that month, the next month and days 1–${cutN} of this month) ÷ those HOTOs · click a rate for the installed projects · same filters as block 4${scope4}`,
     box([deferred("p1cum", () => {
       const res = cumul(rows4);
@@ -394,7 +394,7 @@ export function render(main, { data, state, setState, ctx }) {
       ...SKEW.flatMap(([, , lbl], i) => { const d = lbl.replace("Days ", ""); return [
         { key: `h${i}`, label: `${d} · HOTOs`, num: true, tip: `HOTOs that landed on days ${d} of their month; small = share of the cluster's HOTOs`, fmt: skVol(i) },
         { key: `s${i}`, label: `${d} · same month`, num: true, tip: `Share of those HOTOs installed in the same month (M0); click for the ones that weren't`, fmt: skCell(i) }]; }),
-      { key: "late", label: "HOTOs after the 22nd", num: true, tip: "Share of the cluster's HOTOs that land on day 22 or later (same 3 months)", fmt: (v) => pctTxt(v) },
+      { key: "late", label: "HOTOs on day 22+", num: true, tip: "Share of the cluster's HOTOs that land on day 22 or later (same 3 months)", fmt: (v) => pctTxt(v) },
       { key: "lateNow", label: `…this month`, num: true, tip: `Same share for ${ctx.curText} so far (shown once day 22 has passed)`, fmt: (v) => pctTxt(v) }], skRows, { sortKey: "late", sortDir: -1, maxHeight: 520, footer: skTot }));
     })));
 

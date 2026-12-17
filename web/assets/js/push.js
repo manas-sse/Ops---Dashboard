@@ -1,6 +1,6 @@
 // Push list (D-107): for clusters behind the install plan, which projects to push and which to clean up.
 // Ready to install = RTI done (design approved, sanction letter, payment ready), not installed: push these to installation now.
-// Stuck = waiting longer than the P90 days from HOTO for its 'waiting for' stage (India-wide yardstick, M.stageP90s): clean up.
+// Stuck = waiting longer than the stage's limit in days from HOTO, by the top-bar stuck rule (India P90 or 2 x P50, M.stageP90s): clean up.
 // Active projects only (on-hold and seeking-cancellation projects are not pushed).
 import { el, dataTable } from "./ui.js";
 import { label } from "./data.js";

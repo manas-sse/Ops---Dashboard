@@ -20,7 +20,7 @@ export function render(main, { data, state, setState, ctx }) {
   const inR = M.inRange, last = ctx.last;
   const installStage = (p1.stages.find((s) => s.id === "F07") || p1.stages.at(-1)).id;
 
-  // ---------- metric definitions (one list feeds the tiles, both month-on-month tables and the rankings)
+  // ---------- metric definitions: no longer used (nothing reads `metrics`; the page shows only the Needs action cards)
   const inCol = (col) => (rs, r) => rs.filter((x) => inR(x[col], r));
   const closed = M.memoRange((rs, r) => rs.filter((x) => inR(x[c2.commissioned_day], r) && x[c2.tat_days] != null).map((x) => x[c2.tat_days]));
   const audited = inCol(cq.audit_day);
@@ -55,7 +55,7 @@ export function render(main, { data, state, setState, ctx }) {
     { id: "i2c90", label: "Install → commissioning P90", short: "P90", src: "p2", kind: "days", good: "down", value: i2c("p90"), base: (rs, r) => closed(rs, r).length },
     { id: "audited", label: "QHSE sites audited", src: "q", kind: "count", good: "up", kpi: true, value: (rs, r) => audited(rs, r).length, pick: audited },
     { id: "zt", label: "QHSE % sites with ZT", src: "q", kind: "pct", good: "down", value: (rs, r) => { const a = audited(rs, r); return a.length ? pct(a.filter((x) => x[cq.zt]).length, a.length) : null; }, base: (rs, r) => audited(rs, r).length, hint: "Physical-audit Zero Tolerance punch points" },
-    { id: "esc", label: "True escalations raised", src: "e", kind: "count", good: "down", kpi: true, minBase: 3, value: (rs, r) => trueEsc(rs, r).length, pick: trueEsc, hint: "L2–L5 + Red Alert" },
+    { id: "esc", label: "True escalations raised", src: "e", kind: "count", good: "down", kpi: true, minBase: 3, value: (rs, r) => trueEsc(rs, r).length, pick: trueEsc, hint: "L3–L5 + Red Alert (D-143)" },
     { id: "pipe", label: "Not yet installed", src: "pp", kind: "now", good: "down", kpi: true, value: (rs) => rs.length, pick: (rs) => rs, at: pipeAt, hint: "HOTO done, not installed, not cancelled. The 'hide cancelled / on-hold' filter keeps active projects only",
       foot: (rs) => { const n = (s) => rs.filter((x) => label(p1, "state", x[pci1.state]) === s).length; return state.hideCancelled ? `active only · ${fmtInt(rs.filter((x) => x[pci1.days_since_hoto] > 90).length)} over 90 days` : `active ${fmtInt(n("active"))} · on-hold ${fmtInt(n("on-hold"))} · seeking cancellation ${fmtInt(n("seeking-cancellation"))}`; } },
     { id: "pend", label: "Pending commissioning", src: "pc", kind: "now", good: "down", kpi: true, value: (rs) => rs.length, pick: (rs) => rs, at: pendAt, foot: (rs) => `${fmtInt(rs.filter((x) => x[pci2.aging_days] > 30).length)} over 30 days since install` },
@@ -71,7 +71,7 @@ export function render(main, { data, state, setState, ctx }) {
   const links = { hotos: "#/hotos", inst: "#/inst", comm: "#/p2", h2i: "#/p1", i2c: "#/p2", audited: "#/qhse", esc: "#/esc", pipe: "#/p1", pend: "#/p2", openMech: "#/qhse", subBack: "#/sub" };
   const listOf = (src, rows, title, sub2) => () => openList({ title, sub: sub2 || `${fmtInt(rows.length)} projects`, cols: sources[src].list.cols, rows: rows.map(sources[src].list.row), noun: src === "e" ? "tickets" : src === "q" ? "sites" : "projects", filename: `${title.replace(/\W+/g, "_").toLowerCase()}.csv` });
 
-  // ---------- plan (D-98: base = target, aggressive = stretch), per cluster, only when the filters are region / cluster
+  // ---------- plan (D-98: base = target, aggressive = stretch; follows the top-bar switch, D-110), per cluster, only when the filters are region / cluster
   const planMonth = (data.plan.months || {})[ctx.key];
   const otherFilters = activeFilterDims(state.filters).filter((k) => !PLAN_FILTERS.has(k));
   const presentClusters = new Set([...p2r.map((x) => label(p2, "cluster", x[c2.cluster])), ...p1r.map((x) => label(p1, "cluster", x[c1.cluster]))]);
@@ -90,7 +90,7 @@ export function render(main, { data, state, setState, ctx }) {
   const sumP = (k) => planRows.reduce((a, r) => a + (r[k] || 0), 0);
   const instPlanMtd = sumP("mtd"), hotoPlanMtd = p1r.filter((x) => inPlan.has(label(p1, "cluster", x[c1.cluster])) && inR(x[c1.hoto_day], ctx.cur)).length;
 
-  // ---------- 2 · needs action (D-99 starting rules)
+  // ---------- 1 · needs action (D-99 starting rules)
   const sixFrom = ctx.cols.at(0).range[0], sixTo = ctx.cols.at(-1).range[1];
   const stageP90 = M.stageP90s(data, ctx);  // India-wide yardstick (D-107)
   const push = pushModel(data, state, ctx);
@@ -134,19 +134,19 @@ export function render(main, { data, state, setState, ctx }) {
   const rtiDays = r2iP90 == null ? null : Math.round(r2iP90);
   exc.push({ group: "push", label: rtiDays == null ? "Ready to install, waiting too long" : `Ready to install, waiting > ${rtiDays} days`, value: rtiWaiting.length, tone: rtiWaiting.length ? "bad" : "ok",
     sub: rtiDays != null ? `active · RTI done more than ${rtiDays} days ago (${M.stuckShort(ctx)} of RTI → install)` : null,
-    rule: `Active projects with design approved, sanction letter and payment ready (RTI) that are still not installed beyond the RTI → install limit (${M.stuckShort(ctx)}, India, HOTOs of the last 6 full months): schedule these first. All ready-to-install projects, however recent, are in the Installations page's 'Ready to install' column`,
+    rule: `Active projects with design approved, sanction letter and payment ready (RTI) that are still not installed beyond the RTI → install limit (${M.stuckShort(ctx)}, India, HOTOs of the last 6 full months): schedule these first. All ready-to-install projects, however recent, are in the RTI + Post-RTI columns on Installations vs plan`,
     onClick: listOf("pp", [...rtiWaiting].sort((a, b) => a[pci1.E_RTI] - b[pci1.E_RTI]), rtiDays == null ? "Ready to install, waiting too long" : `Ready to install, waiting more than ${rtiDays} days`) });
   exc.push({ group: "unblock", label: "Stuck before installation", value: stuck.length, tone: stuck.length ? "bad" : "ok", sub: topStuck ? `most at ${topStuck[0]} (${fmtInt(topStuck[1])})` : null,
     rule: `Active projects waiting longer than their stage's limit in days from HOTO (${M.stuckShort(ctx)}, India, HOTOs of the last 6 full months)`, onClick: listOf("pp", stuck.sort((a, b) => b[pci1.days_since_hoto] - a[pci1.days_since_hoto]), "Stuck before installation") });
   exc.push({ group: "unblock", label: "Not installed > 90 days", value: old90.length, tone: old90.length ? "bad" : "ok", sub: "active", rule: "Active projects with HOTO more than 90 days ago, still not installed", onClick: listOf("pp", old90, "Not installed more than 90 days after HOTO") });
   exc.push({ group: "after", label: `Commissioning past ${R}`, value: pendLate.length, tone: pendLate.length ? "bad" : "ok", sub: commP90 != null ? `${R} = ${Math.round(commP90)} days after install` : null,
-    rule: `Installed, not commissioned, waiting longer than the install → commissioning ${R} (India, last 6 full months)`, onClick: listOf("pc", pendLate, "Commissioning past P90") });
+    rule: `Installed, not commissioned, waiting longer than the install → commissioning ${R} (India, last 6 full months)`, onClick: listOf("pc", pendLate, `Commissioning past ${R}`) });
   exc.push({ group: "quality", label: "ZT punch points yesterday", value: ztY.length, tone: ztY.length ? "bad" : "ok", sub: `day before: ${fmtInt(ztY2.length)}`, rule: `Sites audited on ${fmtDay(last)} with a Zero Tolerance point (physical audit)`, onClick: listOf("q", ztY, "Sites with ZT punch points yesterday") });
   exc.push({ group: "quality", label: "ICs with 2+ ZT in 30 days", value: icRep.length, tone: icRep.length ? "bad" : "ok", sub: "consider warning / PIP", rule: "Same IC name in the same cluster, 2+ sites with ZT in the trailing 30 days",
     onClick: nameList("ICs with 2+ ZT in 30 days", icRep, [{ key: "name", label: "IC" }, { key: "cluster", label: "Cluster" }, { key: "zt", label: "ZT sites", num: true }, { key: "sites", label: "SSE IDs" }]) });
   exc.push({ group: "quality", label: "Vendors with 2+ ZT in 30 days", value: venRep.length, tone: venRep.length ? "bad" : "ok", sub: "put under training", rule: "Same vendor in the same cluster, 2+ sites with ZT in the trailing 30 days",
     onClick: nameList("Vendors with 2+ ZT in 30 days", venRep, [{ key: "name", label: "Vendor" }, { key: "cluster", label: "Cluster" }, { key: "zt", label: "ZT sites", num: true }, { key: "sites", label: "SSE IDs" }]) });
-  exc.push({ group: "customer", label: "True escalations yesterday", value: escY.length, tone: escY.length ? "bad" : "ok", sub: `day before: ${fmtInt(escY2.length)} · open now: ${fmtInt(escOpen.length)}`, rule: "L2–L5 or Red Alert tickets raised yesterday", onClick: listOf("e", escY.concat(escOpen.filter((x) => !escY.includes(x))), "True escalations: yesterday and open") });
+  exc.push({ group: "customer", label: "True escalations yesterday", value: escY.length, tone: escY.length ? "bad" : "ok", sub: `day before: ${fmtInt(escY2.length)} · open now: ${fmtInt(escOpen.length)}`, rule: "L3–L5 or Red Alert tickets raised yesterday", onClick: listOf("e", escY.concat(escOpen.filter((x) => !escY.includes(x))), "True escalations: yesterday and open") });
   exc.push({ group: "after", label: "Subsidy stuck > 30 days", value: sub30.length, tone: sub30.length ? "warn" : "ok", rule: "In the same subsidy stage for more than 30 days", onClick: listOf("s", sub30, "Subsidy stuck more than 30 days in a stage") });
   main.append(block(1, "Needs action", "In the order to act · worst first in each row · click a card for the list · hover for the rule",
     exceptions(exc, [["plan", "Plan"], ["push", "Push to install"], ["unblock", "Unblock the pipeline"], ["after", "After installation"], ["quality", "Quality"], ["customer", "Customer"]])));

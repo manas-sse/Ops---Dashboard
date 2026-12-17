@@ -172,7 +172,7 @@ export function downloadCSV(filename, columns, rows) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-// ---- list filters (D-104): multi-select Cluster / Lane / Cell on every project list.
+// ---- list filters (D-104): multi-select Cluster / Lane / Cell / Late on project lists (only columns with 2+ values).
 // Options are the values present in the list, counted after the other list filters (so Cluster narrows Cell).
 const LIST_FACETS = ["cluster", "lane", "cell", "late"];  // "late": Late / Not late (D-117)
 let facetCloser = false;
@@ -210,7 +210,7 @@ export function facetMenu(labelText, getOptions, sel, onChange) {
 
 export function projectList(columns, rows, opts) {
   const box = el("div");
-  const input = el("input", { class: "search", type: "search", placeholder: opts.placeholder || "Search SSE ID, cell, city…", "aria-label": "Search list" });
+  const input = el("input", { class: "search", type: "search", placeholder: opts.placeholder || "Search SSE ID, cluster, cell…", "aria-label": "Search list" });
   const count = el("span", { class: "count" });
   const holder = el("div");
   const exportBtn = el("button", { class: "small-btn", type: "button", text: "Export CSV" });

@@ -1,15 +1,16 @@
-"""Config-driven stage model (D-43): events + stages from config/seed (later: the Config Google Sheet).
+"""Config-driven stage model (D-43): events + stages from config/seed (the Config Google Sheet of D-54 was never set up).
 
 events.csv  event_id, event_name, type, ref, pick, status, ...
             type = project_field  -> a date column on the project extract (see FIELD_MAP)
                    task_done      -> completion of task key(s); pick first / last
                    greatest_of    -> latest of other events; only when ALL are present (as Q-1529 does for RTI)
                    by_lane        -> a different event per payment lane, ref = "DIRECT=E_X,NBFC=E_Y,PSU=E_Z" (D-61)
+                   first_available -> the first event in ref that has a date (D-84: lender RFD, else E004A / E004)
                    milestone_done -> not supported yet (needs Task_Milestones join); returns None
 stages.csv  stage_id, section, stage_name, stage_order, start_event, end_event, applies_to, sla_days, ...
 
 An event with an empty ref (status TBC) simply yields no date, so its stage shows as 'definition pending'
-until Ops CT fills it in. No code change needed.
+until its ref is filled in events.csv. No code change needed.
 """
 from __future__ import annotations
 
@@ -71,13 +72,25 @@ def needed_keys(events: dict, event_ids: set[str]) -> list[str]:
 # the whole task table (~6 s a chunk, ~200 chunks a refresh = ~20 min); one query for all projects takes ~20 s. What it
 # returns is kept for the rest of the run, so the next job asking for the same task keys reads it from memory.
 _DONE: dict[str, dict[str, tuple]] = {}  # task key -> {project_id: (first_ms, last_ms)}
+# D-140: every job's keys, registered by pipeline/run_all.py before the jobs run, so the first job's query fetches them all
+# (one pass over the task table instead of one per job). A key's first / last times do not depend on the other keys asked.
+_PREFETCH: set[str] = set()
+
+
+def prefetch_keys(keys) -> None:
+    """Fetch these task keys too, the next time any completions are pulled in this process."""
+    keys = set(keys)
+    bad = [k for k in keys if not KEY_RE.match(k)]
+    if bad:
+        raise ValueError(f"invalid task keys: {bad}")
+    _PREFETCH.update(keys)
 
 
 def _completions_sql(keys: list[str], project_ids: list[str] | None = None) -> str:
     template = strip_comments(SQL_TASKS.read_text(encoding="utf-8"))
     pivot = ",\n".join(
-        f"  min(case when t.key = '{k}' then nullif(t.\"timeCompleted\", '-1')::numeric end) as \"first_{k}\",\n"
-        f"  max(case when t.key = '{k}' then nullif(t.\"timeCompleted\", '-1')::numeric end) as \"last_{k}\""
+        f"  min(x.tc) filter (where x.key = '{k}') as \"first_{k}\",\n"
+        f"  max(x.tc) filter (where x.key = '{k}') as \"last_{k}\""
         for k in keys)
     key_list = ",".join(f"'{k}'" for k in keys)
     project_filter = "" if project_ids is None else \
@@ -105,13 +118,25 @@ def extract_completions(client: MetabaseClient, db_id: int, project_ids: list[st
     missing = [k for k in keys if k not in _DONE]
     t0 = time.time()
     if missing:
+        rows = None
+
+        def kind(exc) -> str:  # only the error kind: an error page can name the Metabase host, and run logs are public (D-115)
+            m = re.search(r"HTTP \d+|cannot reach Metabase|not JSON|export failed", str(exc))
+            return m.group(0) if m else "error"
+
+        wider = sorted(set(missing) | (_PREFETCH - set(_DONE)))
+        if len(wider) > len(missing):  # D-140: every job's keys in one query; if that fails, this job's keys alone
+            try:
+                rows = client.export_sql(db_id, _completions_sql(wider), cache=False)
+                missing = wider
+            except MetabaseError as exc:
+                print(f"extract task completions: the query for every job's keys failed ({kind(exc)}); this job's keys only")
+                _PREFETCH.clear()
         try:
-            rows = client.export_sql(db_id, _completions_sql(missing), cache=False)
+            if rows is None:
+                rows = client.export_sql(db_id, _completions_sql(missing), cache=False)
         except MetabaseError as exc:
-            # only the error kind: an error page can name the Metabase host, and the run logs are public (D-115)
-            kind = re.search(r"HTTP \d+|cannot reach Metabase|not JSON|export failed", str(exc))
-            print(f"extract task completions: the one query failed ({kind.group(0) if kind else 'error'}); "
-                  "using 1,000-project chunks instead")
+            print(f"extract task completions: the one query failed ({kind(exc)}); using 1,000-project chunks instead")
             out = _completions_chunked(client, db_id, ids, keys, chunk)
             print(f"extract task completions: {len(out):,} projects with any of {len(keys)} keys, "
                   f"{(len(ids) + chunk - 1) // chunk} chunks, {time.time() - t0:.1f}s")

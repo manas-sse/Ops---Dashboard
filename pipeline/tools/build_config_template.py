@@ -4,7 +4,7 @@ Yash uploads the .xlsx to Drive and opens it as a Google Sheet. Ops CT then main
 Tab names and header rows are a contract with the pipeline: do not rename them.
 
 Inputs: config/seed/*.csv (task_milestones, p2_commissioning_substages, p2_task_substage_overrides,
-events, stages) and data/raw/extract/p2_installed_projects.json (for city / region / cell lists).
+events, stages) and data/raw/extract/p2_installed_projects.json (for city / region lists).
 
 Usage:  python -m pipeline.tools.build_config_template [--version 0.1]
 """
