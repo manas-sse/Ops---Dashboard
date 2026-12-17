@@ -65,7 +65,7 @@ const QA_VIEWS = [["region", "State"], ["cluster", "Cluster"], ["ic", "IC"], ["v
 const RISKS = [["zt", "Zero tolerance", 1], ["h", "High risk", 2], ["m", "Medium risk", 4], ["l", "Low risk", 8], ["mech", "Mechanical risk", MECH], ["non", "Non-mechanical risk", NONMECH]];
 
 /** D-139: per-site punch-point bits, worked out once per data load. pres[a] / nc[a]: points raised by audit a (0 physical "No",
- *  1 IC "Fail", 2 backend "No") and those of them not Closed; openB: points with status Open; cntP / cntA: punch points per
+ *  1 IC "Fail", 2 backend "No") and those of them not Closed; openB: points the physical audit raised that are still Open (D-146); cntP / cntA: punch points per
  *  severity (physical only / all), 4 per site; ix: fact row -> index. */
 function siteBits(f) {
   if (f._bits) return f._bits;
@@ -81,7 +81,7 @@ function siteBits(f) {
     const aud = hasAud ? p[pc.aud] : (phys ? 1 : 2);
     const notClosed = p[pc.status] !== closedI;
     for (let a = 0; a < 3; a++) if (aud & (1 << a)) { pres[a][i] |= b; if (notClosed) nc[a][i] |= b; }
-    if (p[pc.status] === openI) openB[i] |= b;
+    if (phys && p[pc.status] === openI) openB[i] |= b;  // D-146: IC / backend-only rows keep a default "Open" that nobody closes
     if (k >= 0) { cntA[i * 4 + k]++; if (phys) cntP[i * 4 + k]++; }
   }
   const ix = new Map(); f.facts.forEach((r, i) => ix.set(r, i));
@@ -248,7 +248,7 @@ export function render(main, { data, state, setState, ctx }) {
     { key: "pS", label: `% with ${n2}`, num: true, tip: `Sites ${base === "installed" ? "installed (and audited)" : "audited"} this month with a ${n2} point${withIC ? " (incl. IC audit fails)" : " (physical audit)"}`,
       fmt: (v, r) => (v == null ? "–" : el("span", { class: "split-cell" }, [zTone(v) ? el("span", { class: `pill ${zTone(v)}`, text: pctTxt(v) }) : pctTxt(v), r.footer ? null : el("small", {}, [btn(r.zs, `${r.name} · sites with ${n2}`)])])) },
     { key: "nPP", label: `${n2} punch points`, num: true, tip: `${n2} punch points raised on the sites audited this month${withIC ? " (incl. IC audit fails)" : " (physical audit)"}`, fmt: fmtInt },
-    { key: "nOpen", label: `Open ${n2} sites`, num: true, tip: `Sites with an open ${n2} punch point (live)`, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.open, `${r.name} · open ${n2} sites`)) },
+    { key: "nOpen", label: `Open ${n2} sites`, num: true, tip: `Sites with an open ${n2} punch point raised by the physical audit (live)`, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.open, `${r.name} · open ${n2} sites`)) },
     { key: "nOld", label: "> 30 days open", num: true, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.old, `${r.name} · ${n2} open more than 30 days`)) },
     { key: "p50", label: "Closure P50", num: true, tip: "Audit (046) → rectification (051), sites rectified this month", fmt: dTxt },
     { key: "ic", label: `ICs 2+ ${n2}`, num: true, tip: `ICs with 2+ ${n2} sites in this cluster in the last 30 days`, fmt: fmtInt },
@@ -326,7 +326,7 @@ export function render(main, { data, state, setState, ctx }) {
   const which = ["sites", "pps", "ic", "ven"].includes(state.qhseList) ? state.qhseList : "sites";
   const facts = f.facts;
   const openAll8 = rows.filter(openS(b8)), icRep8 = repeat("ic", b8), venRep8 = repeat("vendor", b8);
-  const ppRows = ppAll.filter((p) => label(f, "status", p[pc.status]) === "Open" && sevs8.has(label(f, "severity", p[pc.severity]))).map((p) => { const s = facts[p[pc.site]]; return {
+  const ppRows = ppAll.filter((p) => label(f, "status", p[pc.status]) === "Open" && label(f, "source", p[pc.source]) === "physical" && sevs8.has(label(f, "severity", p[pc.severity]))).map((p) => { const s = facts[p[pc.site]]; return {
     sseid: s[c.sseid], cluster: cl(s), cell: label(f, "cell", s[c.cell]), lane: label(f, "lane", s[c.lane]), flag: label(f, "flag", p[pc.flag]), severity: label(f, "severity", p[pc.severity]),
     code: label(f, "code", p[pc.code]), component: label(f, "component", p[pc.component]), issue: label(f, "issue", p[pc.issue]), audited: s[c.audit_day], days: ageOf(s), ic: label(f, "ic", s[c.ic]), vendor: label(f, "vendor", s[c.vendor]) }; });
   const repCols = (who) => [{ key: "name", label: who }, { key: "cluster", label: "Cluster" }, { key: "n", label: `${n8} sites (30 d)`, num: true }, { key: "sites", label: "SSE IDs" }];

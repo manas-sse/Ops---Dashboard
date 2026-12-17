@@ -15,7 +15,7 @@ import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, fmtDay, monthKey, monthBounds, monthLabel, monthsBetween, shiftMonth } from "../data.js";
 import { tatSummary, fmtInt } from "../stats.js";
 import * as M from "../metrics.js";
-import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, chartClusters, peopleBoard, blockFilters, deferred } from "../layout.js";
+import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, chartClusters, peopleBoard, blockFilters, deferred, treeDataTable } from "../layout.js";
 import { comboChart, stackedBarChart } from "../charts.js";
 import { p2FactList, p2PendingList } from "../lists.js";
 
@@ -80,16 +80,15 @@ export function render(main, { data, state, setState, ctx }) {
 
   // ---------------- 2 · commissioned by state / cluster, last 7 months (D-138, the leadership sheet's "State L7M Commissions", columns A–P)
   // Left: days 1–N of each of the last 7 months (N = days done in the month picked at the top). Right: the full months, the picked one to date.
-  const grpSw = (key, cur) => segmented([["region", "State"], ["cluster", "Cluster"]], cur, (v) => setState({ [key]: v }), "Rows");
   const actions = (...kids) => el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, kids);
   const nameOf = (dim) => (dim === "cluster" ? "Cluster" : "State"), allOf = (dim) => (dim === "cluster" ? "All clusters" : "India");
-  const l7Dim = state.p2L7Dim === "cluster" ? "cluster" : "region";
+  const l7Dim = "cluster";  // D-145: cluster rows, opened from their state (State / Cluster switch in the table)
   const bfL7 = blockFilters(state, setState, "p2l7", f, rows, { dims: GROUP_DIMS });
   const l7Months = Array.from({ length: 7 }, (_, i) => shiftMonth(ctx.key, i - 6)), l7Start = l7Months.map((k) => monthBounds(k)[0]);
   const l7N = Math.min(monthBounds(ctx.key)[1], last) - l7Start[6] + 1;
   const l7End = (j, part) => Math.min(part === "mtd" ? l7Start[j] + l7N - 1 : monthBounds(l7Months[j])[1], monthBounds(l7Months[j])[1], last);
   main.append(block(2, "Commissioned by state / cluster: last 7 months", `Left: days 1–${l7N} of each month, so every month is compared over the same days · right: full months, ${monthLabel(ctx.key)} to date · the leadership sheet's State L7M Commissions view · click a count for its projects${bfL7.note}`,
-    box([actions(grpSw("p2L7Dim", l7Dim)), bfL7.node, deferred("p2l7", () => {
+    box([bfL7.node, deferred("p2l7", () => {
       const mk = () => ({ mtd: l7Months.map(() => []), full: l7Months.map(() => []) });
       const groups = new Map(), all = mk();
       for (const x of rows) {
@@ -107,7 +106,7 @@ export function render(main, { data, state, setState, ctx }) {
         ...l7Months.map((k, j) => ({ key: `m${j}`, label: head(j, "mtd"), num: true, width: 66, tip: `Commissioned ${span(j, "mtd")}`, fmt: cnt(j, "mtd") })),
         ...l7Months.map((k, j) => ({ key: `f${j}`, label: head(j, "full"), num: true, width: 66, cls: j === 0 ? "col-sep" : null, tip: `Commissioned ${span(j, "full")}`, fmt: cnt(j, "full") }))];
       const l7Row = (name, o) => { const r = { name, o }; l7Months.forEach((k, j) => { r[`m${j}`] = o.mtd[j].length; r[`f${j}`] = o.full[j].length; }); return r; };
-      return dataTable(l7Cols, [...groups].map(([g, o]) => l7Row(g, o)), { sortKey: "m6", sortDir: -1, maxHeight: 520, footer: l7Row(allOf(l7Dim), all) });
+      return treeDataTable("p2l7")(l7Cols, [...groups].map(([g, o]) => l7Row(g, o)), { sortKey: "m6", sortDir: -1, maxHeight: 520, footer: l7Row(allOf(l7Dim), all) });
     })])));
 
   // ---------------- 3 · trend: commissioned vs installs
@@ -158,12 +157,12 @@ export function render(main, { data, state, setState, ctx }) {
   const holdSw = () => segmented([["active", "Active"], ["hold", "Active + on-hold"]], holdOn ? "hold" : "active", (v) => setState({ stageHold: v === "hold" }), "Projects");
   const holdTxt = holdOn ? "active + on-hold" : "active";
   const pendV = { dims: f.dims, ci: pci };  // the pending rows, read by the same filter row
-  const pmDim = state.p2PmDim === "cluster" ? "cluster" : "region";
+  const pmDim = "cluster";  // D-145
   const bfPm = blockFilters(state, setState, "p2pm", pendV, pendSm, { dims: GROUP_DIMS });
   const liveKey = monthKey(last), pmMonths = Array.from({ length: 6 }, (_, i) => shiftMonth(liveKey, i - 5)), pmStart = pmMonths.map((k) => monthBounds(k)[0]);
   const before = `Before ${monthLabel(pmMonths[0])}`;
   main.append(block(5, "Pending commissioning by install month", `${holdTxt} projects installed and not commissioned, live, by the month they were installed · in brackets: share of that month's installs still pending (hover for the installs) · the Pan India Commissioning sheet's Comm Dashboard tables 1–2 · click a number for its projects${bfPm.note}`,
-    box([actions(grpSw("p2PmDim", pmDim), holdSw()), bfPm.node, deferred("p2pm", () => {
+    box([actions(holdSw()), bfPm.node, deferred("p2pm", () => {
       const jOf = (d) => { for (let j = 5; j >= 0; j--) if (d >= pmStart[j]) return j; return -1; };
       const mk = () => ({ m: pmMonths.map(() => []), prior: [], all: [], inst: pmMonths.map(() => 0), upTo: pmMonths.map(() => []) });
       const groups = new Map(), all = mk();
@@ -196,12 +195,12 @@ export function render(main, { data, state, setState, ctx }) {
         ...pmMonths.map((k, j) => ({ key: `m${j}`, label: monthLabel(k), num: true, tip: `Installed in ${monthLabel(k)}${j === 5 ? " (today's installs too)" : ""} and not commissioned yet · in brackets: share of that month's installs still pending · hover for the installs`, fmt: monthCell(j) })),
         { key: "n", label: "Total", num: true, fmt: cnt((o) => o.all, "all install months") }];
       const t1Row = (name, o) => { const r = { name, o, prior: o.prior.length, n: o.all.length }; pmMonths.forEach((k, j) => { r[`m${j}`] = o.m[j].length; }); return r; };
-      return dataTable(t1Cols, named.map(([g, o]) => t1Row(g, o)), { sortKey: "n", sortDir: -1, maxHeight: 460, footer: t1Row(allOf(pmDim), all) });
+      return treeDataTable("p2pm")(t1Cols, named.map(([g, o]) => t1Row(g, o)), { sortKey: "n", sortDir: -1, maxHeight: 460, footer: t1Row(allOf(pmDim), all) });
     })])));
 
   // ---------------- 6 · state / cluster x current step (D-138: State / Cluster switch, filter row). D-143: counts per stage only, real
   // commissioning stages only; projects with no open commissioning task have no stage, so they are left out with a note.
-  const smDim = state.p2SmDim === "cluster" ? "cluster" : "region";
+  const smDim = "cluster";  // D-145
   const bfSm = blockFilters(state, setState, "p2sm", pendV, pendSm, { dims: GROUP_DIMS });
   const stepOf = (x) => label(f, "substage", x[pci.substage]), realStep = (x) => SUB_ORDER.includes(stepOf(x));
   const smAll = pendSm.filter(bfSm.keep), smItems = smAll.filter(realStep), noStep = smAll.filter((x) => !realStep(x));
@@ -212,8 +211,8 @@ export function render(main, { data, state, setState, ctx }) {
   const noStepNote = (xs) => (xs.length ? el("div", { class: "count", style: { margin: "8px 0 0" } }, [`Not shown: `, btn(xs, () => openPend("Pending, no open commissioning task", xs)),
     ` pending ${xs.length === 1 ? "project has" : "projects have"} no open commissioning task, so no stage (often waiting on Payment 2 or the post-install QHSE audit)`]) : null);
   main.append(block(6, "Where commissioning waits: state / cluster × current step", `${fmtInt(smItems.length)} installed, not commissioned (${holdTxt}) · live · projects at each commissioning stage, in chain order · click a number for its projects${bfSm.note}`,
-    actions(grpSw("p2SmDim", smDim), holdSw()), bfSm.node,
-    box([dataTable([{ key: "name", label: nameOf(smDim) }, ...smCols.map((st) => ({ key: `s_${st}`, label: st, num: true, fmt: smCell(st) })),
+    actions(holdSw()), bfSm.node,
+    box([treeDataTable("p2sm", (s, kids) => smRow(s, kids.flatMap((k) => k.xs)))([{ key: "name", label: nameOf(smDim) }, ...smCols.map((st) => ({ key: `s_${st}`, label: st, num: true, fmt: smCell(st) })),
       { key: "n", label: "Total", num: true, fmt: (v, r) => btn(r.xs, () => openPend(`${r.name} · pending`, r.xs)) }],
       [...smGroups].map(([g, xs]) => smRow(g, xs)), { sortKey: "n", sortDir: -1, maxHeight: 520, footer: { ...smRow(allOf(smDim), smItems), footer: true } }), noStepNote(noStep)])));
 

@@ -111,6 +111,16 @@ export function dataTable(columns, rows, opts = {}) {
   table.append(thead, tbody);
   wrap.append(table);
   const limit = opts.limit || 500;
+  // D-145: opts.tree = { open: Set, noun, bar } -> rows with `kids` are state rows that open into their kids (cluster rows); kids
+  // sort the same way as the states. A bar above the table holds opts.tree.bar (e.g. the State / Cluster switch) and Show all.
+  const tree = opts.tree || null;
+  const allBtn = tree ? el("button", { type: "button", class: "ms-link" }) : null;
+  const treeCell = (c, r, kind) => {
+    if (kind === "kid") { const v = c.fmt ? c.fmt(r[c.key], r) : (r[c.key] ?? ""); return el("td", { class: "tree-name" }, el("span", { class: "sub-row" }, ["↳ ", v])); }
+    const on = tree.open.has(r.name);
+    return el("td", { class: "tree-name" }, el("button", { type: "button", class: "row-toggle", "aria-expanded": String(on), "data-tip": `Click to ${on ? "hide" : "show"} its ${tree.noun || "clusters"} (${r.kids.length})`,
+      onclick: (e) => { e.stopPropagation(); if (on) tree.open.delete(r.name); else tree.open.add(r.name); render(); } }, [el("span", { class: "grp-caret", text: on ? "▾" : "▸" }), r.name]));
+  };
   // D-139: opts.groups = [{label, span, cls, tip}] draws a group row above the column labels (it scrolls away; the labels stay)
   const grpRow = () => (opts.groups ? [el("tr", { class: "grp-row" }, opts.groups.map((g) => el("th", { colspan: String(g.span), class: g.cls || null, "data-tip": g.tip || null, text: g.label })))] : []);
   function render() {
@@ -118,26 +128,31 @@ export function dataTable(columns, rows, opts = {}) {
       class: `${c.num ? "num " : ""}${c.cls ? `${c.cls} ` : ""}${opts.noSort ? "" : "sortable"}`, "data-tip": c.tip || null, style: c.width ? { width: `${c.width}px` } : null,  // D-135: a wider column when asked
       onclick: opts.noSort ? null : () => { state.dir = state.key === c.key ? -state.dir : (c.num ? -1 : 1); state.key = c.key; render(); },
     }, [...caps(c.label), state.key === c.key ? (state.dir > 0 ? " ▲" : " ▼") : null]))));
-    let data = rows;
-    if (state.key) {
-      data = [...rows].sort((a, b) => {
-        const x = a[state.key], y = b[state.key];
-        if (x == null && y == null) return 0;
-        if (x == null) return 1;
-        if (y == null) return -1;
-        return (x > y ? 1 : x < y ? -1 : 0) * state.dir;
-      });
-    }
+    const sortRows = (rs) => (!state.key ? rs : [...rs].sort((a, b) => {
+      const x = a[state.key], y = b[state.key];
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (x > y ? 1 : x < y ? -1 : 0) * state.dir;
+    }));
+    let data = sortRows(rows).map((r) => [r, tree && r.kids ? "top" : null]);
+    if (tree) data = data.flatMap(([r, k]) => (k && tree.open.has(r.name) ? [[r, k], ...sortRows(r.kids).map((x) => [x, "kid"])] : [[r, k]]));
     const frag = document.createDocumentFragment();
-    for (const r of data.slice(0, limit)) {
-      frag.append(el("tr", {}, columns.map((c) => cell(c, r))));
+    for (const [r, kind] of data.slice(0, limit)) {
+      frag.append(el("tr", { class: kind === "kid" ? "tree-kid" : kind ? "tree-top" : null }, columns.map((c, i) => (i === 0 && kind ? treeCell(c, r, kind) : cell(c, r)))));
     }
     if (data.length > limit) frag.append(el("tr", {}, el("td", { colspan: String(columns.length), class: "count", text: `Showing ${limit} of ${data.length} rows; search, filter or export CSV for all.` })));
     if (opts.footer) frag.append(el("tr", { class: "total-row" }, columns.map((c) => cell(c, opts.footer))));
     tbody.replaceChildren(frag);
+    if (tree) {
+      const names = rows.filter((r) => r.kids && r.kids.length).map((r) => r.name), all = names.length > 0 && names.every((n) => tree.open.has(n));
+      allBtn.hidden = !names.length;
+      allBtn.textContent = all ? `Hide all ${tree.noun || "clusters"}` : `Show all ${tree.noun || "clusters"}`;
+      allBtn.onclick = () => { for (const n of names) { if (all) tree.open.delete(n); else tree.open.add(n); } render(); };
+    }
   }
   render();
-  return wrap;
+  return tree ? el("div", { class: "tree-table" }, [el("div", { class: "tree-bar" }, [...(tree.bar || []), allBtn]), wrap]) : wrap;
 }
 
 export function heatTable(rowLabels, colLabels, cells, opts = {}) {

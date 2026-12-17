@@ -14,7 +14,7 @@ import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, matcher, monthBounds, monthKey, monthLabel, fmtDay } from "../data.js";
 import { fmtInt, tatSummary, percentile } from "../stats.js";
 import * as M from "../metrics.js";
-import { momTables, block, tierTable, openList, stageMatrix, daySpanOf, daySpanSwitch, peopleBoard, blockFilters } from "../layout.js";
+import { momTables, block, tierTable, openList, stageMatrix, daySpanOf, daySpanSwitch, peopleBoard, blockFilters, treeDataTable, itemsOfKids } from "../layout.js";
 import { comboChart } from "../charts.js";
 import { orderList, orderStageAge } from "../lists.js";
 
@@ -149,7 +149,7 @@ export function render(main, { data, state, setState, ctx }) {
   for (const x of ngtg) for (const k of String(x[c.reasons] || "").split(",").filter(Boolean)) rCount.set(+k, (rCount.get(+k) || []).concat([x]));
   const rRows = [...rCount].map(([k, xs]) => ({ reason: reasonIdx[k], xs, n: xs.length, share: ngtg.length ? (100 * xs.length) / ngtg.length : null })).sort((a, b) => b.n - a.n).slice(0, 15);
   main.append(block(3, "Welcome call: why first calls are NGTG", `${ctx.curText} · ${fmtInt(curCalls.length)} RM welcome calls first saved this month, ${fmtInt(ngtg.length)} NGTG (${pctTxt(curCalls.length ? (100 * ngtg.length) / curCalls.length : null)}) · a call can fail on several sections · share = of the cluster's NGTG calls`,
-    box(dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "First calls", num: true, fmt: fmtInt }, { key: "gtg", label: "GTG", num: true, fmt: (v, r) => pill(v, r.n) },
+    box(treeDataTable("ordCalls", (s, kids) => sRow(s, itemsOfKids(kids, curCalls, cl)))([{ key: "name", label: "Cluster" }, { key: "n", label: "First calls", num: true, fmt: fmtInt }, { key: "gtg", label: "GTG", num: true, fmt: (v, r) => pill(v, r.n) },
       { key: "nNG", label: "NGTG", num: true, fmt: (v, r) => (r.footer ? fmtInt(v) : btn(r.ng, `${r.name} · first call NGTG`)) },
       ...usedSecs.map(([s, i]) => ({ key: `s${i}`, label: s, num: true, fmt: secCell(i) }))], sRows, { sortKey: "n", sortDir: -1, maxHeight: 520, footer: sTot })),
     box([el("div", { class: "card-sub", style: { marginBottom: "6px" }, text: "Top reasons the RM marked (fixed list; \"Others\" means the RM wrote a comment instead, which is not shown)" }),

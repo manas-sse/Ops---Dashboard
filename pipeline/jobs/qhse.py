@@ -115,7 +115,9 @@ def transform(projects: list, pps: list, extra: list, comps: dict, today: date) 
         inst, audit = ist_date(c.get("last_039B")), ist_date(c.get("last_046"))
         rect, revisit = ist_date(c.get("last_051")), ist_date(c.get("last_052"))
         mine = list(by_sse.get(sse, {}).values())
-        open_pps = [x for x in mine if x.get("pp_status") == "Open"]
+        # D-146: open = raised by the physical audit and still Open (the QHSE sheet's pp_flag = Yes); IC / backend-only rows keep a
+        # default "Open" status that nobody closes, so they never count as open
+        open_pps = [x for x in mine if x.get("pp_status") == "Open" and x.get("source") == "physical"]
         if not ((audit and audit >= since) or (inst and inst >= since) or open_pps):
             continue
         e = ex.get(pid, {})
@@ -125,7 +127,7 @@ def transform(projects: list, pps: list, extra: list, comps: dict, today: date) 
             pp_out.append({"code": x["code"], "severity": sev, "status": x.get("pp_status") or "(blank)",
                            "flag": risk_flag(x["code"], sev), "component": (x.get("component") or "").strip() or "—",
                            "issue": (x.get("issue") or "").strip() or "—", "source": x.get("source"), "aud": bits[(sse, x["code"])]})
-        flags_open = Counter(x["flag"] for x in pp_out if x["status"] == "Open")
+        flags_open = Counter(x["flag"] for x in pp_out if x["status"] == "Open" and x["source"] == "physical")  # D-146
         closure = (rect - audit).days if (rect and audit and rect >= audit) else None
         if rect and audit and rect < audit:
             dq["rectified_before_audit"] += 1

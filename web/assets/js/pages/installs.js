@@ -14,7 +14,7 @@ import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, fmtDay, monthKey, monthBounds, monthLabel, monthsBetween, activeFilterDims } from "../data.js";
 import { fmtInt } from "../stats.js";
 import * as M from "../metrics.js";
-import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, peopleBoard, blockFilters, BLOCK_DIMS } from "../layout.js";
+import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, peopleBoard, blockFilters, BLOCK_DIMS, treeDataTable, itemsOfKids } from "../layout.js";
 import { lineChart, comboChart } from "../charts.js";
 import { p1FactList, p2FactList } from "../lists.js";
 import { pushModel, openClusterPanel, countBtn } from "../push.js";
@@ -189,8 +189,8 @@ export function render(main, { data, state, setState, ctx }) {
   const sCell = (k, name) => (v, r) => { const xs = r.by[k], p = r.n ? (100 * xs.length) / r.n : null; if (!xs.length) return el("span", { class: "count", text: "·" });
     return el("span", { class: "split-cell" }, [r.footer ? fmtInt(xs.length) : cntBtn(xs, `${r.name} · ${name}`), el("small", { text: pctTxt(p) })]); };
   main.append(block(3, "What the installs are made of", `${ctx.curText} · ${ctx.curRange} · count and share of each cluster's installs${bf3.note}`,
-    box([bf3.node, el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["age", "HOTO age"], ["lane", "Lane"], ["kw", "kW"]], split, (v) => setState({ instSplit: v }), "Split")]),
-      dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "Installs", num: true, fmt: fmtInt }, ...cats.map(([k, name]) => ({ key: `c_${k}`, label: name, num: true, fmt: sCell(k, name) }))], sRows, { sortKey: "n", sortDir: -1, maxHeight: 520, footer: sTot })])));
+    box([bf3.node, treeDataTable("instSplit", (s, kids) => sRow(s, itemsOfKids(kids, cur3, cl)))([{ key: "name", label: "Cluster" }, { key: "n", label: "Installs", num: true, fmt: fmtInt }, ...cats.map(([k, name]) => ({ key: `c_${k}`, label: name, num: true, fmt: sCell(k, name) }))], sRows,
+      { sortKey: "n", sortDir: -1, maxHeight: 520, footer: sTot, bar: [segmented([["age", "HOTO age"], ["lane", "Lane"], ["kw", "kW"]], split, (v) => setState({ instSplit: v }), "Split")] })])));
 
   // ---------------- 4 · installs by IC (who completed task 039B, D-134) or vendor (D-129); HOTO-age columns dropped (D-135)
   if (c.ic != null) {

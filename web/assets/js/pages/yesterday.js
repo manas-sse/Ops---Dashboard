@@ -7,7 +7,7 @@ import { el, card, dataTable } from "../ui.js";
 import { label, fmtDay, monthKey, monthBounds, matcher, activeFilterDims, weekdayOf } from "../data.js";
 import { fmtInt } from "../stats.js";
 import * as M from "../metrics.js";
-import { block, openList, wire } from "../layout.js";
+import { block, openList, wire, treeDataTable, mergeRows } from "../layout.js";
 import { p1FactList, p2FactList, p1PendingList, qhseSiteList, escTicketList } from "../lists.js";
 
 const PLAN_FILTERS = new Set(["region", "cluster"]);
@@ -223,7 +223,10 @@ export function render(main, { data, state, ctx }) {
   const bkCell = (b) => (n, r) => {
     if (r.footer) return fmtInt(n);
     if (!n) return el("span", { class: "count", text: "0" });
-    const res = backNow.get(b.id), xs = res.lists && res.lists.get(r.name), st = b.id === "pipe" && res.stCl.get(r.name);
+    const res = backNow.get(b.id), names = r.kids ? r.kids.map((k) => k.name) : [r.name];  // D-145: a state row = its clusters' lists
+    const xs = res.lists ? names.flatMap((k) => res.lists.get(k) || []) : null;
+    const sts = b.id === "pipe" && res.stCl ? names.map((k) => res.stCl.get(k)).filter(Boolean) : [];
+    const st = sts.length ? sts.reduce((a, s) => { for (const k of Object.keys(ALIVE)) a[k] = (a[k] || 0) + (s[k] || 0); return a; }, {}) : null;
     const tip = st ? Object.entries(ALIVE).map(([k, t]) => `${t} ${fmtInt(Math.max(0, st[k]))}`).join(" · ") : null;
     return xs && xs.length ? el("button", { type: "button", class: "link-btn", text: fmtInt(n), onclick: (e) => { e.stopPropagation(); openBack(b, xs, `${r.name} · ${b.label} · ${b.live ? "now" : `end of ${dayTxt(day)}`}`); } })
       : el("span", { "data-tip": tip, text: fmtInt(n) });
@@ -250,7 +253,16 @@ export function render(main, { data, state, ctx }) {
     { key: "rect", label: "Sites rectified", num: true, fmt: cnt(byId.rect) },
     ...backs.map((b, i) => ({ key: `bk_${b.id}`, label: b.short, num: true, cls: i ? null : "col-sep", tip: b.hint, fmt: bkCell(b) })),
   ];
-  const table = dataTable(tCols, rows, { maxHeight: 620, footer: tot,
+  const dayState = (s, kids) => {  // D-145: a state row = its clusters added up; plan % from its plan clusters only
+    const r = mergeRows(kids, s), ip = kids.filter((k) => k.instPlan != null), hp = kids.filter((k) => k.hotoPlan != null);
+    const ipI = ip.reduce((a, k) => a + k.inst, 0), hpH = hp.reduce((a, k) => a + k.hotos, 0);
+    r.instPlan = ip.length ? ip.reduce((a, k) => a + k.instPlan, 0) : null; r.hotoPlan = hp.length ? hp.reduce((a, k) => a + k.hotoPlan, 0) : null;
+    r.instPct = r.instPlan ? Math.round((100 * ipI) / r.instPlan) : null; r.hotoPct = r.hotoPlan ? Math.round((100 * hpH) / r.hotoPlan) : null;
+    r.short = r.instPlan != null ? ipI - r.instPlan : null;
+    return r;
+  };
+  const dayOrder = (a, b) => (a.short == null) - (b.short == null) || (a.short ?? 0) - (b.short ?? 0) || b.inst - a.inst;
+  const table = treeDataTable("dayCl", dayState)(tCols, rows, { maxHeight: 620, footer: tot, orderTops: dayOrder,
     groups: [{ label: "", span: 1 }, { label: "Project flow that day", span: 6, cls: "col-sep" }, { label: "QHSE that day", span: 4, cls: "col-sep" },
       { label: `Backlog at the end of the day${backs.some((b) => b.live) ? " (cell allocation: live)" : ""}`, span: backs.length, cls: "col-sep" }] });
   main.append(block(4, `By cluster on ${dayTxt(day)}`, planClusters.length ? "Plan clusters furthest below the day's install plan first · every card above as a column · click a number for its projects" : "Biggest first · every card above as a column · click a number for its projects (no plan for this month or these filters)",

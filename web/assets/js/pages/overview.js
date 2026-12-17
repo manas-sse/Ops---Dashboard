@@ -8,7 +8,7 @@ import { el, dataTable } from "../ui.js";
 import { label, fmtDay, monthKey, monthLabel, monthsBetween, activeFilterDims } from "../data.js";
 import { fmtInt } from "../stats.js";
 import * as M from "../metrics.js";
-import { block, openPanel } from "../layout.js";
+import { block, openPanel, treeDataTable, mergeRows } from "../layout.js";
 
 const PLAN_FILTERS = new Set(["region", "cluster"]);
 const tone = (p) => (p == null ? "flat" : p >= 90 ? "good" : p >= 75 ? "warn" : "bad");  // D-99 bands
@@ -54,7 +54,7 @@ export function render(main, { data, state, ctx }) {
       el("div", { class: "p2-line muted", text: `Month ${targetName === "Plan" ? "plan" : targetName} ${fmtInt(tgt)} · required run rate ${need.toFixed(1)}/day` }),
     ]);
     const open = () => openPanel({ title: `${title} vs ${targetName} by cluster`, sub: `${ctx.curText} · ${ctx.curRange} · ${targetName} MTD to the end of day ${ctx.dayN}`,
-      body: dataTable([
+      body: treeDataTable(`ovPlan|${title}|${key}`, (s, kids) => { const m = mergeRows(kids, s); m.ach = m.mtd ? (100 * m.act) / m.mtd : null; return m; })([  // D-145
         { key: "name", label: "Cluster" },
         { key: "target", label: `${targetName} target`, num: true, fmt: fmtInt },
         { key: "mtd", label: `${targetName} MTD`, num: true, fmt: (v) => fmtInt(Math.round(v)) },
@@ -121,7 +121,7 @@ export function render(main, { data, state, ctx }) {
           el("span", { class: "count", text: "Months:" }),
           ...quarters.map((g) => el("button", { type: "button", class: `row-toggle${openQ.has(g.q) ? " on" : ""}`, "aria-expanded": String(openQ.has(g.q)),
             onclick: () => { if (openQ.has(g.q)) openQ.delete(g.q); else openQ.add(g.q); draw(); } }, [el("span", { class: "grp-caret", text: openQ.has(g.q) ? "▾" : "▸" }), g.label]))]);
-        holder.replaceChildren(bar, dataTable([{ key: "name", label: "Cluster" },
+        holder.replaceChildren(bar, treeDataTable(`ovAop|${m.title}`)([{ key: "name", label: "Cluster" },
           { key: "ytd", label: "FY27 YTD", num: true, fmt: fmtInt }, { key: "aop", label: "AOP YTD", num: true, fmt: () => "–" }, { key: "aopPct", label: "Achieved YTD", num: true, fmt: () => "–" },
           ...qCols], trows, { sortKey: "ytd", sortDir: -1, maxHeight: 640, footer: tot }));
       };

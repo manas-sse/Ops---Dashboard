@@ -84,7 +84,33 @@ export async function loadAll() {
   esc.ci = indexCols(esc.cols);
   sub.ci = indexCols(sub.cols);
   for (const f of [nbfc, psu, orders]) if (f) f.ci = indexCols(f.cols);
+  buildClusterStates([p1, p2, qhse, esc, sub, nbfc, psu, orders]);
   return { meta, p1, p2, qhse, esc, sub, plan, nbfc, psu, orders };
+}
+
+// D-145: cluster -> state, for the State rows that open into their clusters. Each cluster takes the state most of its rows
+// carry across the data files (a stray row with another state doesn't move it); "Unknown" states don't vote.
+const CLUSTER_STATE = new Map();
+export const stateOfCluster = (name) => CLUSTER_STATE.get(name) || "Not mapped";
+function buildClusterStates(files) {
+  const votes = new Map();
+  for (const f of files) {
+    if (!f || !f.dims || !f.dims.cluster || !f.dims.region) continue;
+    const sets = [[f.facts, f.ci || indexCols(f.cols || [])]];
+    if (f.pending && f.pci) sets.push([f.pending, f.pci]);
+    for (const [rows, idx] of sets) {
+      if (!rows || idx.cluster == null || idx.region == null) continue;
+      for (const r of rows) {
+        const cn = f.dims.cluster[r[idx.cluster]], sn = f.dims.region[r[idx.region]];
+        if (!cn || !sn || sn === "Unknown") continue;
+        const k = `${cn}\u0001${sn}`; votes.set(k, (votes.get(k) || 0) + 1);
+      }
+    }
+  }
+  const best = new Map();
+  for (const [k, n] of votes) { const [cn, sn] = k.split("\u0001"); if (!best.has(cn) || best.get(cn)[1] < n) best.set(cn, [sn, n]); }
+  CLUSTER_STATE.clear();
+  for (const [cn, [sn]] of best) CLUSTER_STATE.set(cn, sn);
 }
 
 // Filters are multi-select: each dim holds a list of labels (empty = all). Old single-value states are read as one-item lists.

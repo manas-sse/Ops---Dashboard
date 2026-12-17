@@ -8,7 +8,7 @@ import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, fmtDay, bucketOf, matcher, monthBounds, monthLabel, monthsBetween } from "../data.js";
 import { fmtInt, pct, tatSummary } from "../stats.js";
 import * as M from "../metrics.js";
-import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, chartClusters, peopleBoard } from "../layout.js";
+import { momTables, block, tierTable, openList, daySpanOf, daySpanSwitch, chartClusters, peopleBoard, treeDataTable, itemsOfKids } from "../layout.js";
 import { comboChart } from "../charts.js";
 import { escTicketList } from "../lists.js";
 
@@ -95,8 +95,8 @@ export function render(main, { data, state, setState, ctx }) {
   const sTot = { ...sRow("All clusters", month), footer: true };
   const sCell = (k) => (v, r) => { const xs = r.by[k]; if (!xs.length) return el("span", { class: "count", text: "·" }); return el("span", { class: "split-cell" }, [r.footer ? fmtInt(xs.length) : btn(xs, `${r.name} · ${k}`), el("small", { text: pctTxt(pct(xs.length, r.n)) })]); };
   main.append(block(3, "What the tickets are", `${fmtInt(month.length)} tickets created in ${ctx.curText} · count and share of the cluster's tickets`,
-    box([el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["level", "Level"], ["issue", "Issue type"]], by, (v) => setState({ escSplit: v }), "Split")]),
-      dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "Tickets", num: true, fmt: fmtInt }, ...cats.map((k) => ({ key: `c_${k}`, label: k, num: true, fmt: sCell(k) }))], sRows, { sortKey: "n", sortDir: -1, maxHeight: 480, footer: sTot })])));
+    box(treeDataTable("escSplit", (s, kids) => sRow(s, itemsOfKids(kids, month, cl)))([{ key: "name", label: "Cluster" }, { key: "n", label: "Tickets", num: true, fmt: fmtInt }, ...cats.map((k) => ({ key: `c_${k}`, label: k, num: true, fmt: sCell(k) }))], sRows,
+      { sortKey: "n", sortDir: -1, maxHeight: 480, footer: sTot, bar: [segmented([["level", "Level"], ["issue", "Issue type"]], by, (v) => setState({ escSplit: v }), "Split")] }))));
 
   // ---------------- 4 · open tickets by days open
   const buckets = f.aging_buckets, bl = buckets.map((b) => b[2]);

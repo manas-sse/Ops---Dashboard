@@ -8,7 +8,7 @@
 //           value(rows, range) -> number|null, base?(rows, range) -> sample size, minBase?, kpi?, mom?, rank?, foot? }
 // Sources: { [src]: { file, ci, rows } }  (rows already filtered by the global filters)
 import { el, card, segmented, metricCard, dataTable, downloadCSV, projectList, caps, facetMenu } from "./ui.js";
-import { monthKey, monthLabel, monthBounds, shiftMonth, fmtDay, label, isExpansion, matcher } from "./data.js";
+import { monthKey, monthLabel, monthBounds, shiftMonth, fmtDay, label, isExpansion, matcher, stateOfCluster } from "./data.js";
 import { delta } from "./metrics.js";
 import { fmtInt, fmtPct } from "./stats.js";
 
@@ -659,6 +659,74 @@ export function block(n, title, sub, ...children) {
   ]);
 }
 
+// ---------------------------------------------------------------- State rows that open into clusters (D-145)
+// Every cluster table opens on State rows (click a state for its clusters, or Show all), with a switch to the flat Cluster list.
+// The choice and the open states are kept per table while the dashboard is open (not saved between visits).
+const ROWS_BY = new Map(), TREE_OPEN = new Map();
+export const tableId = (...parts) => [location.hash.split("?")[0], ...parts].join("|");
+export const rowsByOf = (id) => ROWS_BY.get(id) || "state";
+export const treeOpenOf = (id) => { if (!TREE_OPEN.has(id)) TREE_OPEN.set(id, new Set()); return TREE_OPEN.get(id); };
+export const rowsBySwitch = (id, redraw) => segmented([["state", "State"], ["cluster", "Cluster"]], rowsByOf(id), (v) => { ROWS_BY.set(id, v); redraw(); }, "Rows");
+/** Cluster rows grouped by their state: Map state -> rows (in the order given). */
+export function byState(rows, nameOf = (r) => r.name) {
+  const g = new Map();
+  for (const r of rows) { const s = stateOfCluster(nameOf(r)); if (!g.has(s)) g.set(s, []); g.get(s).push(r); }
+  return g;
+}
+/**
+ * A state row made from its cluster rows: lists joined, counts added, month / bucket arrays merged bucket by bucket, objects
+ * merged key by key; a text keeps its value when every cluster has the same one, else reads "–". Rates and percentiles must be recomputed by the caller (e.g. with the
+ * page's own total function), since adding them up would be wrong.
+ */
+export function mergeRows(rs, name) {
+  const isRowList = (v) => v.every((e) => !Array.isArray(e) || !e.length || !Array.isArray(e[0])) && v.some((e) => !Array.isArray(e) || (e.length && !Array.isArray(e[0])));
+  const add = (o, k, v) => {
+    if (v == null) { if (o[k] === undefined) o[k] = v; return; }
+    if (typeof v === "number") { o[k] = (typeof o[k] === "number" ? o[k] : 0) + v; return; }
+    if (typeof v === "string" || typeof v === "boolean") { if (o[k] === undefined) o[k] = v; else if (o[k] !== v) o[k] = "–"; return; }  // a text the clusters differ on reads "–"
+    if (Array.isArray(v)) {
+      if (!v.length) { if (o[k] === undefined) o[k] = []; return; }
+      if (v.every((e) => typeof e === "number" || e == null)) { const t = Array.isArray(o[k]) ? o[k] : []; v.forEach((e, i) => { t[i] = (t[i] || 0) + (e || 0); }); o[k] = t; return; }
+      if (isRowList(v)) { o[k] = (Array.isArray(o[k]) ? o[k] : []).concat(v); return; }
+      const t = Array.isArray(o[k]) ? o[k] : []; v.forEach((e, i) => { const box = { x: t[i] }; add(box, "x", e); t[i] = box.x; }); o[k] = t; return;  // buckets
+    }
+    if (typeof v === "object" && !(v instanceof Node) && !(v instanceof Map) && !(v instanceof Set)) { const t = o[k] && typeof o[k] === "object" ? o[k] : {}; for (const [kk, vv] of Object.entries(v)) add(t, kk, vv); o[k] = t; return; }
+    if (o[k] === undefined) o[k] = v;
+  };
+  const out = {};
+  for (const r of rs) for (const [k, v] of Object.entries(r)) { if (k !== "name" && k !== "kids" && k !== "footer") add(out, k, v); }
+  return { ...out, name };
+}
+/**
+ * A cluster table that opens on State rows (D-145). rows = the page's cluster rows; stateRow(state, kidRows) builds a state row
+ * (default: mergeRows, right for count-only tables); total = the footer row (named "India" in the State view when it is
+ * "All clusters"). opts go to dataTable (sortKey, sortDir, maxHeight, groups, noSort); bar = controls shown before the switch.
+ */
+export function treeTable({ id, cols, rows, stateRow = (s, kids) => mergeRows(kids, s), total = null, opts = {}, bar = [], orderTops = null }) {
+  const holder = el("div", { class: "tree-host" });
+  const draw = () => {
+    const sw = rowsBySwitch(id, draw);
+    if (rowsByOf(id) !== "state") { holder.replaceChildren(el("div", { class: "tree-bar" }, [...bar, sw]), dataTable(cols, rows, { ...opts, footer: total })); return; }
+    const tops = [...byState(rows)].map(([s, kids]) => ({ ...stateRow(s, kids), footer: false, name: s, kids }));
+    if (orderTops) tops.sort(orderTops);
+    const foot = total && total.name === "All clusters" ? { ...total, name: "India" } : total;
+    holder.replaceChildren(dataTable([{ ...cols[0], label: "State", tip: "Click a state for its clusters" }, ...cols.slice(1)], tops,
+      { ...opts, footer: foot, tree: { open: treeOpenOf(id), noun: "clusters", bar: [...bar, sw] } }));
+  };
+  draw();
+  return holder;
+}
+/**
+ * dataTable's own call shape with State rows (D-145): treeDataTable(id, stateRow)(cols, clusterRows, { footer, sortKey, ..., bar, orderTops }).
+ * stateRow(state, kidRows) builds a state row; leave it out for count-only tables (the clusters are added up).
+ */
+export const treeDataTable = (id, stateRow) => (cols, rows, opts = {}) => {
+  const { footer = null, bar = [], orderTops = null, ...rest } = opts;
+  return treeTable({ id: tableId(id), cols, rows, stateRow: stateRow || undefined, total: footer, opts: rest, bar, orderTops });
+};
+/** The cluster rows' items (for state rows recomputed from the projects): the items whose cluster is one of the kids. */
+export const itemsOfKids = (kids, items, clusterOf) => { const names = new Set(kids.map((k) => k.name)); return items.filter((x) => names.has(clusterOf(x))); };
+
 // ---------------------------------------------------------------- cluster x stage (D-105)
 /**
  * Rows = groupOf (clusters by default, or states; worst first: most late), columns = stages in `order` (any other value goes
@@ -667,14 +735,17 @@ export function block(n, title, sub, ...children) {
  * 40-60% mid, 60%+ strong (open stages run ~27% past P90 India-wide, so the bands pick out the worst cells); cells under
  * 5 projects stay unshaded. Click a cell, a row total or a column total for its projects.
  */
-export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell, corner = "Cluster", what = "projects", colLabel = (c) => c, colGroups = null, lateWord = "past P90", expand = null, extra = [] }) {
+export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell, corner = "Cluster", what = "projects", colLabel = (c) => c, colGroups = null, lateWord = "past P90", expand = null, extra = [], id = null }) {
+  // D-145: when the rows are clusters, the table opens on State rows (click a state for its clusters), with a State / Cluster switch
+  const treeOk = corner === "Cluster", smId = id || tableId("sm", what, lateWord), smOpen = treeOpenOf(smId);
   const count = new Map();
   for (const x of items) count.set(stageOf(x), (count.get(stageOf(x)) || 0) + 1);
   const stages = [...order.filter((s) => count.has(s)), ...[...count.keys()].filter((s) => !order.includes(s)).sort((a, b) => count.get(b) - count.get(a))];
   const groups = new Map();
   for (const x of items) { const g = groupOf(x); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(x); }
-  const rowsG = [...groups].map(([g, xs]) => ({ g, xs, late: xs.filter(late).length }))
-    .sort((a, b) => b.late - a.late || b.xs.length - a.xs.length || String(a.g).localeCompare(String(b.g)));
+  const byWorst = (a, b) => b.late - a.late || b.xs.length - a.xs.length || String(a.g).localeCompare(String(b.g));
+  const rowsG = [...groups].map(([g, xs]) => ({ g, xs, late: xs.filter(late).length })).sort(byWorst);
+  const stateG = treeOk ? [...byState(rowsG, (r) => r.g)].map(([s, kids]) => { const xs = kids.flatMap((k) => k.xs); return { g: s, xs, late: xs.filter(late).length, kids }; }).sort(byWorst) : [];
   const tint = (n, l) => (!n ? "zero" : n < 5 || l / n < 0.2 ? "" : l / n >= 0.6 ? "t3" : l / n >= 0.4 ? "t2" : "t1");
   const pctTxt = (n, l) => (n ? `${Math.round((100 * l) / n)}%` : "–");
   // D-138: extra columns after "All stages", each { label, tip, of(xs) -> { text, sub, items } } (e.g. the share still on paperwork)
@@ -701,8 +772,15 @@ export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell,
   if (gdefs) { const used = new Set(gdefs.flatMap((g) => g.stages)); const rest = stages.filter((s) => !used.has(s)); if (rest.length) gdefs.push({ name: "Other", stages: rest }); }
   const openSet = new Set();
   const holder = el("div", { class: "table-wrap", style: { maxHeight: "560px", overflow: "auto" } });
+  const smBar = el("div", { class: "tree-bar" });
   const allLate = items.filter(late).length;
   const draw = () => {
+    const st = treeOk && rowsByOf(smId) === "state";
+    if (treeOk) {
+      const names = stateG.map((r) => r.g), all = names.length > 0 && names.every((n) => smOpen.has(n));
+      smBar.replaceChildren(rowsBySwitch(smId, draw), ...(st ? [el("button", { type: "button", class: "ms-link", text: all ? "Hide all clusters" : "Show all clusters",
+        onclick: () => { for (const n of names) { if (all) smOpen.delete(n); else smOpen.add(n); } draw(); } })] : []));
+    }
     // columns: {label, tip, match(stage), first (group start, for the divider)}
     const cols = [];
     if (gdefs) {
@@ -720,7 +798,7 @@ export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell,
     const table = el("table", { class: `data stage-matrix${gdefs ? " grouped" : ""}` });
     const head = [];
     if (gdefs) {
-      const r1 = [el("th", { class: "sticky", rowspan: "2", text: corner })];
+      const r1 = [el("th", { class: "sticky", rowspan: "2", text: st ? "State" : corner })];
       for (const g of gdefs) {
         if (!g.stages.length) continue;
         const span = openSet.has(g.name) ? g.stages.length : 1, n = items.filter((x) => g.stages.includes(stageOf(x))).length;
@@ -736,18 +814,24 @@ export function stageMatrix({ items, stageOf, groupOf, late, order = [], onCell,
 Click to ${openSet.has(c.toggle) ? "fold" : "show"} its parts` }, el("button", { type: "button", class: "grp-toggle", "aria-expanded": String(openSet.has(c.toggle)),
           onclick: () => { if (openSet.has(c.toggle)) openSet.delete(c.toggle); else openSet.add(c.toggle); draw(); } }, [el("span", { class: "grp-caret", text: openSet.has(c.toggle) ? "▾" : "▸" }), c.label]))
         : el("th", { class: `num${c.sub ? " sub-col" : ""}`, text: c.label, "data-tip": c.tip }));
-      head.push(el("tr", {}, [el("th", { class: "sticky", text: corner }), ...cols.map(th), el("th", { class: "num", text: "All stages" }), ...extra.map((e) => el("th", { class: "num", text: e.label, "data-tip": e.tip || null }))]));
+      head.push(el("tr", {}, [el("th", { class: "sticky", text: st ? "State" : corner }), ...cols.map(th), el("th", { class: "num", text: "All stages" }), ...extra.map((e) => el("th", { class: "num", text: e.label, "data-tip": e.tip || null }))]));
     }
     // D-125: fixed column widths (names 190px, every other column 96px; extra room spread evenly)
     table.append(el("colgroup", {}, [el("col", { style: { width: "190px" } }), ...cols.map(() => el("col", { style: { width: "96px" } })), el("col", { style: { width: "96px" } }), ...extra.map(() => el("col", { style: { width: "96px" } }))]));
     table.append(el("thead", {}, head));
     const tb = el("tbody");
     const colTitle = (c) => (c.total ? c.group : c.tip);
-    for (const r of rowsG) {
-      tb.append(el("tr", {}, [el("td", { class: "sticky", text: r.g }), ...cols.map((c) => cellTd(r.xs.filter(pick(c)), r.g, colTitle(c), `${c.first && gdefs ? " grp-first" : ""}${c.sub ? " sub-col" : ""}`)),
-        cellTd(r.xs, `${r.g} · all stages`), ...extra.map((e) => extraTd(e, r.xs, r.g))]));
-    }
-    tb.append(el("tr", { class: "total-row" }, [el("td", { class: "sticky", text: "All" }), ...cols.map((c) => cellTd(items.filter(pick(c)), "All", colTitle(c), `${c.first && gdefs ? " grp-first" : ""}${c.sub ? " sub-col" : ""}`)),
+    const rowTr = (r, kind) => {
+      const on = kind === "top" && smOpen.has(r.g);
+      const nameTd = kind === "top" ? el("td", { class: "sticky" }, el("button", { type: "button", class: "row-toggle", "aria-expanded": String(on), "data-tip": `Click to ${on ? "hide" : "show"} its clusters (${r.kids.length})`,
+          onclick: () => { if (on) smOpen.delete(r.g); else smOpen.add(r.g); draw(); } }, [el("span", { class: "grp-caret", text: on ? "▾" : "▸" }), r.g]))
+        : el("td", { class: "sticky" }, kind === "kid" ? el("span", { class: "sub-row", text: `↳ ${r.g}` }) : r.g);
+      return el("tr", { class: kind === "kid" ? "tree-kid" : kind === "top" ? "tree-top" : null }, [nameTd, ...cols.map((c) => cellTd(r.xs.filter(pick(c)), r.g, colTitle(c), `${c.first && gdefs ? " grp-first" : ""}${c.sub ? " sub-col" : ""}`)),
+        cellTd(r.xs, `${r.g} · all stages`), ...extra.map((e) => extraTd(e, r.xs, r.g))]);
+    };
+    if (st) for (const r of stateG) { tb.append(rowTr(r, "top")); if (smOpen.has(r.g)) for (const k of r.kids) tb.append(rowTr(k, "kid")); }
+    else for (const r of rowsG) tb.append(rowTr(r, null));
+    tb.append(el("tr", { class: "total-row" }, [el("td", { class: "sticky", text: st ? "India" : "All" }), ...cols.map((c) => cellTd(items.filter(pick(c)), "All", colTitle(c), `${c.first && gdefs ? " grp-first" : ""}${c.sub ? " sub-col" : ""}`)),
       cellTd(items, "All · all stages"), ...extra.map((e) => extraTd(e, items, "All"))]));
     table.append(tb);
     holder.replaceChildren(table);
@@ -761,7 +845,7 @@ Click to ${openSet.has(c.toggle) ? "fold" : "show"} its parts` }, el("button", {
     el("span", {}, [el("i", { style: { background: "color-mix(in srgb, var(--bad) 48%, var(--surface))" } }), "60% or more"]),
     el("span", { text: `· big number = ${lateWord}, below it = all ${what} in the cell and the share late · all: ${fmtInt(allLate)} of ${fmtInt(items.length)} (${pctTxt(items.length, allLate)}) · cells under 5 not shaded · ${gdefs ? "click a group heading to show its stages · " : ""}click any cell for its list` }),
   ]);
-  return el("div", {}, [legend, holder]);
+  return el("div", {}, [legend, ...(treeOk ? [smBar] : []), holder]);
 }
 
 // ---------------------------------------------------------------- day charts: last 30 / 60 / 90 days (D-117)
@@ -862,20 +946,35 @@ export function blockFilters(state, setState, key, file, rows, { dims = BLOCK_DI
  * The pinned total row and the summary on the right follow the switch. `tier` is the shared state value: "all" | "bau" | "exp".
  * totalOf(rows, name) builds the total row; sumParts(total) the summary spans.
  */
-export function tierTable({ rows, cols, totalOf, sumParts = () => [], tier = "all", onTier, sortKey = null, sortDir = -1 }) {
+export function tierTable({ rows, cols, totalOf, sumParts = () => [], tier = "all", onTier, sortKey = null, sortDir = -1, id = null }) {
   const t = tier === "bau" || tier === "exp" ? tier : "all";
   const nExp = rows.filter((r) => isExpansion(r.name)).length, nBau = rows.length - nExp;
   const shown = t === "all" ? rows : rows.filter((r) => (t === "exp") === isExpansion(r.name));
-  const total = totalOf(shown, t === "all" ? "All clusters" : t === "bau" ? "BAU" : "Expansion");
-  return el("div", { class: "cl-group cl-flat" }, [
-    el("div", { class: "cl-head" }, [
-      segmented([["all", `All · ${rows.length}`], ["bau", `BAU · ${nBau}`], ["exp", `Expansion · ${nExp}`]], t, onTier, "Cluster tier"),
-      el("span", { class: "cl-sum" }, sumParts(total)),
-    ]),
-    el("div", { class: "cl-body" }, shown.length
-      ? dataTable(cols, shown, { sortKey, sortDir, maxHeight: 560, footer: total })
-      : el("div", { class: "empty", text: "No clusters in this tier for the current filters." })),
-  ]);
+  // D-145: State rows by default (each state = its clusters' lists merged, numbers from the page's own total function, so rates
+  // and percentiles are the state's own), opening into clusters; the switch gives the flat cluster list. BAU / Expansion filter first.
+  const key = id || tableId("tier", cols.map((c) => c.key).join(","));
+  const box = el("div", { class: "cl-group cl-flat" });
+  const draw = () => {
+    const st = rowsByOf(key) === "state";
+    const total = totalOf(shown, t === "all" ? (st ? "India" : "All clusters") : t === "bau" ? "BAU" : "Expansion");
+    let body;
+    if (!shown.length) body = el("div", { class: "empty", text: "No clusters in this tier for the current filters." });
+    else if (!st) body = dataTable(cols, shown, { sortKey, sortDir, maxHeight: 560, footer: total });
+    else {
+      const tops = [...byState(shown)].map(([s, kids]) => ({ ...mergeRows(kids, s), ...totalOf(kids, s), footer: false, name: s, kids }));
+      body = dataTable([{ ...cols[0], label: "State", tip: "Click a state for its clusters" }, ...cols.slice(1)], tops,
+        { sortKey, sortDir, maxHeight: 560, footer: total, tree: { open: treeOpenOf(key), noun: "clusters" } });
+    }
+    box.replaceChildren(
+      el("div", { class: "cl-head" }, [
+        segmented([["all", `All · ${rows.length}`], ["bau", `BAU · ${nBau}`], ["exp", `Expansion · ${nExp}`]], t, onTier, "Cluster tier"),
+        rowsBySwitch(key, draw),
+        el("span", { class: "cl-sum" }, sumParts(total)),
+      ]),
+      el("div", { class: "cl-body" }, body));
+  };
+  draw();
+  return box;
 }
 
 // ---------------------------------------------------------------- folded cluster table (D-110 / D-111)

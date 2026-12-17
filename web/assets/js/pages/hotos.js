@@ -15,7 +15,7 @@ import { el, dataTable, segmented } from "../ui.js";
 import { label, monthKey, monthBounds, monthLabel, monthsBetween, fmtDay, shiftMonth, activeFilterDims } from "../data.js";
 import { fmtInt } from "../stats.js";
 import * as M from "../metrics.js";
-import { block, openList, tierTable, daySpanOf, daySpanSwitch, peopleBoard, blockFilters } from "../layout.js";
+import { block, openList, tierTable, daySpanOf, daySpanSwitch, peopleBoard, blockFilters, treeDataTable, itemsOfKids } from "../layout.js";
 import { comboChart } from "../charts.js";
 import { p1FactList } from "../lists.js";
 
@@ -164,10 +164,8 @@ export function render(main, { data, state, setState, ctx }) {
   splitRows.forEach((r) => catsOf.cats.forEach((k) => { r[`c_${k}`] = r.by[k].length; }));
   catsOf.cats.forEach((k) => { splitTot[`c_${k}`] = splitTot.by[k].length; });
   main.append(block(3, "Cluster split", `${ctx.curText} · ${ctx.curRange} · count and share of the cluster's HOTOs${split === "permits" ? " · LC = load change, NC = name change, PC = phase change · each HOTO in one column, so they add up" : ""}`,
-    box([
-      el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [segmented([["lane", "Lane"], ["payment", "Payment"], ["permits", "Permits"]], split, (v) => setState({ hotoSplit: v }), "Split")]),
-      dataTable(splitCols, splitRows, { sortKey: "n", sortDir: -1, maxHeight: 560, footer: splitTot }),
-    ])));
+    box(treeDataTable("hotoSplit", (s, kids) => { const r = splitRow(s, itemsOfKids(kids, cur, cl)); catsOf.cats.forEach((k) => { r[`c_${k}`] = r.by[k].length; }); return r; })(splitCols, splitRows,
+      { sortKey: "n", sortDir: -1, maxHeight: 560, footer: splitTot, bar: [segmented([["lane", "Lane"], ["payment", "Payment"], ["permits", "Permits"]], split, (v) => setState({ hotoSplit: v }), "Split")] }))));
 
   // ---------------- 4 · 10-day view
   const tenMonths = monthsBetween(monthBounds(shiftMonth(ctx.key, -6))[0], Math.min(monthBounds(ctx.key)[1], last));
@@ -250,9 +248,8 @@ export function render(main, { data, state, setState, ctx }) {
   const clTot = { ...cohortOf(rows, pick, "All clusters"), footer: true };
   main.append(block(6, "HOTO cohorts: when they got installed", `HOTOs of the last 3 full months · share of each month's HOTOs installed in the same month (M0), the next (M1) or later (M2+), up to ${fmtDay(last)} · click a count for its HOTOs`,
     box(dataTable(coCols("HOTO month"), monthRows, { maxHeight: 260 })),
-    box([el("div", { class: "card-actions", style: { marginBottom: "8px", justifyContent: "flex-start" } }, [
-      segmented(cohortKeys.map((k) => [k, monthLabel(k)]), pick, (v) => setState({ hotoCohort: v }), "Cohort month")]),
-      dataTable(coCols("Cluster"), clRows, { sortKey: "n", sortDir: -1, maxHeight: 520, footer: clTot })])));
+    box(treeDataTable("hotoCohort", (s, kids) => cohortOf(itemsOfKids(kids, rows, cl), pick, s))(coCols("Cluster"), clRows,
+      { sortKey: "n", sortDir: -1, maxHeight: 520, footer: clTot, bar: [segmented(cohortKeys.map((k) => [k, monthLabel(k)]), pick, (v) => setState({ hotoCohort: v }), "Cohort month")] }))));
 
   // ---------------- 7 · people (D-126): HOTOs by COM / SOH / ZOH. The MOP is set per cluster, so it has no per-person value here.
   const hIn = M.memoRange((rs, r) => rs.filter((x) => inR(x[c.hoto_day], r)));

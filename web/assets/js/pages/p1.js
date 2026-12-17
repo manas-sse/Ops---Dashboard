@@ -18,7 +18,7 @@ import { el, dataTable, segmented, projectList } from "../ui.js";
 import { label, fmtDay, monthKey, monthBounds, monthLabel, monthsBetween, shiftMonth } from "../data.js";
 import { fmtInt, percentile } from "../stats.js";
 import * as M from "../metrics.js";
-import { momTables, block, tierTable, openList, stageMatrix, peopleBoard, blockFilters, deferred } from "../layout.js";
+import { momTables, block, tierTable, openList, stageMatrix, peopleBoard, blockFilters, deferred, treeDataTable, itemsOfKids } from "../layout.js";
 import { lineChart, barChart, stackedBarChart, withTable } from "../charts.js";
 import { p1FactList, p2FactList, p1PendingList } from "../lists.js";
 import { pushModel } from "../push.js";
@@ -263,7 +263,7 @@ export function render(main, { data, state, setState, ctx }) {
     })])));
 
   // 5 · M0 / M1 / M2 MTD conversion by state or cluster: this month vs last month (the Control Tower's "lagging metrics")
-  const lagBy = state.vinLagBy === "cluster" ? "cluster" : "region", lagWord = lagBy === "cluster" ? "Cluster" : "State";
+  const lagBy = "cluster", lagWord = "Cluster";  // D-145: cluster rows under their state (State / Cluster switch in the table)
   const lagView = state.vinLagView === "cum" ? "cum" : "single";  // D-135: M0 / M1 / M2, or M0+M1 / M0+M1+M2 (cumulative)
   const lagKey = (x) => label(f, lagBy, x[ci[lagBy]]);
   const lagRow = (name, rs) => {
@@ -296,19 +296,18 @@ export function render(main, { data, state, setState, ctx }) {
     { key: `c${kk}`, label: `${CUM[kk]} ${mThis}`, num: true, tip: `${CUM[kk]} MTD: ${cumTxt(vMonths[4], kk)}, ÷ all ${monthLabel(shiftMonth(vMonths[4], -kk))} HOTOs`, fmt: cumPct(kk, "cur") },
     { key: `p${kk}`, label: `${CUM[kk]} ${mPrev}`, num: true, tip: `The same, one month earlier: ${cumTxt(vMonths[3], kk)}`, fmt: cumPct(kk, "prev") },
     { key: `d${kk}`, label: `${CUM[kk]} Δ`, num: true, tip: "Change in points, this month vs last month", fmt: lagD }])];
-  const lagTitle = lagView === "cum" ? `M0+M1 and M0+M1+M2 MTD conversion by ${lagWord.toLowerCase()}` : `M0 / M1 / M2 MTD conversion by ${lagWord.toLowerCase()}`;
+  const lagTitle = lagView === "cum" ? "M0+M1 and M0+M1+M2 MTD conversion by state and cluster" : "M0 / M1 / M2 MTD conversion by state and cluster";
   const lagSub = lagView === "cum"
     ? `${mThis} vs ${mPrev}, both through day ${cutN} · M0+M1 = last month's HOTOs installed in their own month or in days 1–${cutN} ÷ those HOTOs; M0+M1+M2 = the HOTOs of two months back installed by day ${cutN} ÷ those HOTOs`
     : `${mThis} vs ${mPrev}, both through day ${cutN} · M0 = HOTOs of the month installed in the same days; M1 = last month's HOTOs installed in days 1–${cutN}; M2 = two months back`;
   main.append(block(5, lagTitle, `${lagSub} · cohorts under 5 HOTOs show their size (n) · same filters as block 4${scope4}`,
-    box([actions([segmented([["region", "By state"], ["cluster", "By cluster"]], lagBy, (v) => setState({ vinLagBy: v }), "Rows"),
-      segmented([["single", "M0 / M1 / M2"], ["cum", "M0+M1 / M0+M1+M2"]], lagView, (v) => setState({ vinLagView: v }), "View")]),
+    box([actions([segmented([["single", "M0 / M1 / M2"], ["cum", "M0+M1 / M0+M1+M2"]], lagView, (v) => setState({ vinLagView: v }), "View")]),
       deferred("p1lag", () => {
         const lagNames = [...new Set(rows4.map(lagKey))].filter((k) => !SKIP.has(k)).sort((a, b) => a.localeCompare(b));
         const rowFn = lagView === "cum" ? lagRowCum : lagRow;
         const lagRows = lagNames.map((n) => rowFn(n, M.groupBy(rows4, lagKey)(n)));
-        const lagTot = { ...rowFn(lagBy === "cluster" ? "All clusters" : "All states", rows4), footer: true };
-        return dataTable(lagView === "cum" ? cumCols : lagCols, lagRows, { sortKey: "name", sortDir: 1, maxHeight: 520, footer: lagTot });
+        const lagTot = { ...rowFn("All clusters", rows4), footer: true };
+        return treeDataTable("p1lag", (s, kids) => rowFn(s, itemsOfKids(kids, rows4, lagKey)))(lagView === "cum" ? cumCols : lagCols, lagRows, { sortKey: "name", sortDir: 1, maxHeight: 520, footer: lagTot });
       })])));
 
   // ---------------- 6 · M0, M0+M1 and M0+M1+M2 MTD of the last 5 months (D-135, M0 D-137), every month cut at the same day; follows block 4's filters
@@ -390,7 +389,10 @@ export function render(main, { data, state, setState, ctx }) {
         r.footer ? fmtInt(c.n) : btn(c.n, () => openHotos(`${r.name} · HOTO ${SKEW[i][2]}`, c.xs)), el("small", { text: pctTxt(r.n ? (100 * c.n) / r.n : null) })]); };
     const skAll = [skTot, ...skRows];
     skAll.forEach((r) => SKEW.forEach((_, i) => { r[`s${i}`] = r.cells[i].p; r[`h${i}`] = r.cells[i].n; }));
-      return box(dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "HOTOs", num: true, fmt: fmtInt },
+    const skState = (s, kids) => {  // D-145: a state row from its clusters' HOTOs
+      const rs = itemsOfKids(kids, rows, cl), r = { name: s, cells: skewCells(rs), n: rs.filter((x) => inR(x[ci.hoto_day], [skFrom, skTo])).length, late: lateShare(rs), lateNow: lateNow(rs) };
+      SKEW.forEach((_, i) => { r[`s${i}`] = r.cells[i].p; r[`h${i}`] = r.cells[i].n; }); return r; };
+      return box(treeDataTable("p1skew", skState)([{ key: "name", label: "Cluster" }, { key: "n", label: "HOTOs", num: true, fmt: fmtInt },
       ...SKEW.flatMap(([, , lbl], i) => { const d = lbl.replace("Days ", ""); return [
         { key: `h${i}`, label: `${d} · HOTOs`, num: true, tip: `HOTOs that landed on days ${d} of their month; small = share of the cluster's HOTOs`, fmt: skVol(i) },
         { key: `s${i}`, label: `${d} · same month`, num: true, tip: `Share of those HOTOs installed in the same month (M0); click for the ones that weren't`, fmt: skCell(i) }]; }),
@@ -427,7 +429,8 @@ export function render(main, { data, state, setState, ctx }) {
     };
     const bestRow = { footer: true, name: `Network best (${QL})` }; for (const ln of lanes) bestRow[ln] = best[ln];
     const bestCell = (ln) => (d, r) => (r.footer ? (best[ln] ? el("span", { class: "split-cell" }, [`${Math.round(best[ln].v)} d`, el("small", { text: best[ln].name })]) : "–") : lCell(ln)(d, r));
-      return box(dataTable([{ key: "name", label: "Cluster" }, { key: "n", label: "Installs", num: true, fmt: fmtInt }, ...lanes.map((ln) => ({ key: ln, label: ln, num: true, fmt: bestCell(ln) }))],
+    const lState = (s, kids) => { const rs = itemsOfKids(kids, rows, cl), r = { name: s, n: 0 }; for (const ln of lanes) { const d = dist(rs.filter((x) => laneOf(x) === ln)); r[ln] = d; r.n += d.n; } return r; };  // D-145
+      return box(treeDataTable("p1lanes", lState)([{ key: "name", label: "Cluster" }, { key: "n", label: "Installs", num: true, fmt: fmtInt }, ...lanes.map((ln) => ({ key: ln, label: ln, num: true, fmt: bestCell(ln) }))],
       lRows, { sortKey: "n", sortDir: -1, maxHeight: 560, footer: bestRow }));
     })));
 

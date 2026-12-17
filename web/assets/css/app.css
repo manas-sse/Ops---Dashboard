@@ -613,6 +613,11 @@ table.mom td .mom-share { color: var(--muted); font-weight: 500; font-size: 11px
 .row-toggle { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px; margin-left: -4px; border-radius: 5px; }
 .row-toggle:hover { background: var(--accent-soft); color: var(--accent-ink); }
 .sub-row { color: var(--muted); padding-left: 14px; }
+/* D-145: State rows that open into clusters */
+.tree-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+tr.tree-top td.tree-name, tr.tree-top td.sticky { font-weight: 600; }
+tr.tree-kid td { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+tr.tree-kid td.tree-name .sub-row, tr.tree-kid td.sticky .sub-row { padding-left: 18px; }
 table.data th.sub-col { color: var(--muted); font-style: italic; }
 /* D-138: a divider before a column group (Install -> Commissioning L7M: days 1-N | full months) */
 table.data th.col-sep, table.data td.col-sep { border-left: 2px solid var(--border-strong, var(--border)); }
