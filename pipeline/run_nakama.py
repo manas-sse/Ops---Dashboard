@@ -60,8 +60,13 @@ def main(argv: list[str] | None = None) -> int:
     elif not (OUT / "p2.json").exists():
         print("No web/data/p2.json: run `python -m pipeline.run_all` first.")
         return 1
-    nakama_ews.main([])
-    info = web_data.publish_nakama(today_ist())
+    try:
+        nakama_ews.main([])
+        info = web_data.publish_nakama(today_ist())
+    except Exception as e:  # nothing published; the cause as a public run annotation
+        print(f"::error::Nakama EWS light run failed: {nakama_ews.error_kind(e)}")
+        _output(publish="false")
+        return 1
     print(f"Nakama EWS published: {info['rows']:,} sites, generated {info['generated_at']}.")
     _output(publish="true", generated=info["generated_at"])
     return 0

@@ -441,8 +441,9 @@ def main() -> int:
     try:  # D-147: the Nakama EWS tab never stops the rest of the refresh
         info_nakama = publish_nakama(today)
     except Exception as e:
-        print(f"Nakama EWS not refreshed ({type(e).__name__})")
-        info_nakama = {}
+        kind = nakama_ews.error_kind(e)
+        print(f"::warning::Nakama EWS not published: {kind}")  # a public run annotation: the cause shows without a log-in
+        info_nakama = {"error": kind}
         last = previous_nakama()  # keep the last published file, so the tab doesn't go blank
         if last:
             write("nakama.json", last)

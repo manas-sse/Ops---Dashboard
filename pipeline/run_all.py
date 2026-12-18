@@ -68,7 +68,7 @@ def _soft(job, argv) -> int:
     try:
         return job(argv) and 0
     except Exception as e:  # counts only in the public log: no page bodies
-        print(f"Nakama EWS skipped ({type(e).__name__}); the tab keeps its last data")
+        print(f"::warning::Nakama EWS skipped: {nakama_ews.error_kind(e)}. The tab keeps its last data.")
         return 0
 
 

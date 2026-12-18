@@ -31,6 +31,7 @@ import json
 import math
 import re
 import sys
+import traceback
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
@@ -139,6 +140,16 @@ def parse_ts(s: str | None) -> datetime | None:
             return datetime.strptime(s[:16], "%Y-%m-%d %H:%M")
         except ValueError:
             return None
+
+
+def error_kind(e: BaseException) -> str:
+    """A failure in words safe for the public run log (D-147): the error type, a known Metabase kind, and the file / line it
+    failed at. Never the message itself (it can name the Metabase host or hold data)."""
+    m = re.search(r"HTTP \d+|cannot reach Metabase|not JSON|export failed|timed out", str(e))
+    tb = traceback.extract_tb(e.__traceback__)
+    where = f" at {tb[-1].filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{tb[-1].lineno} {tb[-1].name}" if tb else ""
+    extra = f" {e.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}" if isinstance(e, FileNotFoundError) and e.filename else ""
+    return f"{type(e).__name__}{extra}{(' (' + m.group(0) + ')') if m else ''}{where}"
 
 
 # ---------------------------------------------------------------- extract
