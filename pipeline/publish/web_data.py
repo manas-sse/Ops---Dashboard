@@ -16,9 +16,11 @@ Reads the raw extracts (no Metabase calls). Writes web/data/meta.json, p1.json, 
 from __future__ import annotations
 
 import json
+import os
 import sys
+import urllib.request
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from pipeline.common.dates import IST, add_months, fy_label, history_start, ist_date, previous_windows, today_ist, windows
 from pipeline.common.dims import PLAN_LANES
@@ -26,7 +28,7 @@ from pipeline.common.privacy import safe_id, scan_for_contacts
 from pipeline.config import REPO_ROOT
 from pipeline.jobs import p1_hoto_to_install as p1
 from pipeline.jobs import p2_install_to_commissioning as p2
-from pipeline.jobs import escalations, loans, orders, qhse, subsidy
+from pipeline.jobs import escalations, loans, nakama_ews, orders, qhse, subsidy
 
 OUT = REPO_ROOT / "web" / "data"
 EPOCH = date(2020, 1, 1)
@@ -244,6 +246,112 @@ def publish_escalations(today: date, since: date) -> dict:
     return {"rows": len(facts), "bytes": size, "extracted_at": extracted_at}
 
 
+NAKAMA_EPOCH = datetime(2020, 1, 1)   # Nakama times: whole minutes since 2020-01-01 00:00 IST
+
+
+def _mins(t: datetime | None) -> int | None:
+    return int((t - NAKAMA_EPOCH).total_seconds() // 60) if t else None
+
+
+def previous_nakama(prefer_local: bool = False) -> dict | None:
+    """The last published nakama.json: the live site's (SITE_URL, set by the workflow), else the local copy. It carries the trend
+    and the 'vs yesterday' flags forward from run to run (D-147)."""
+    url = os.environ.get("SITE_URL", "").rstrip("/")
+    local = OUT / "nakama.json"
+    if url and not prefer_local:
+        try:
+            req = urllib.request.Request(url + "/data/nakama.json", headers={"Cache-Control": "no-cache", "User-Agent": "daily-refresh"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
+        except Exception as e:  # first run, or the site is down: fall back
+            print(f"Nakama EWS: could not read the live nakama.json ({type(e).__name__}); using the local copy or the seed")
+    if local.exists():
+        try:
+            return json.loads(local.read_text(encoding="utf-8"))
+        except ValueError:
+            return None
+    return None
+
+
+def publish_nakama(today: date, prefer_local: bool = False) -> dict:
+    """Nakama EWS (D-147): one row per site waiting on commissioning (SSE ID + dims + chat flags and times; no names, no message
+    text), the trend by day and cluster, and yesterday's call / waiting flags for 'vs yesterday'. State, cluster, cell, payment mode
+    and people come from the commissioning file (p2.json) by SSE ID, so the filters match the other pages."""
+    N = nakama_ews
+    prev = previous_nakama(prefer_local)
+    site_rows, msg_rows, extracted_at = N.load_raw()
+    sites = N.build_sites(site_rows, msg_rows)
+    now = datetime.now(IST).replace(tzinfo=None, microsecond=0)
+    p2d = json.loads((OUT / "p2.json").read_text(encoding="utf-8"))
+    dims_p2 = p2d["dims"]
+    look: dict[str, dict] = {}
+    for rows, cols in ((p2d["facts"], p2d["cols"]), (p2d["pending"], p2d["pending_cols"])):
+        ix = {c: i for i, c in enumerate(cols)}
+        for r in rows:
+            look[r[ix["sseid"]]] = {d: dims_p2[d][r[ix[d]]] for d in ("region", "cluster", "cell", "lane", "payment_lane", "com", "soh", "zoh")}
+    dim_of = lambda s: look.get(s.sseid) or {"region": "Unknown", "cluster": s.cluster_raw, "cell": s.cell or "No cell"}
+    cluster_of = lambda s: dim_of(s)["cluster"]
+
+    # yesterday's flags (the sheet saves them every night): the previous file's own flags when it is from an earlier day,
+    # else the yesterday flags it carried
+    y_at, y_flags = None, {}
+    if prev and prev.get("cols") and prev.get("generated_at"):
+        pc = {c: i for i, c in enumerate(prev["cols"])}
+        pact = prev["dims"].get("act", [])
+        gen = datetime.fromisoformat(prev["generated_at"]).astimezone(IST).replace(tzinfo=None)
+        if gen.date() < today:
+            y_at = gen
+            for r in prev["facts"]:
+                act = pact[r[pc["act"]]] if r[pc["act"]] is not None else ""
+                call = 1 if r[pc["open"]] and act in (N.ACT_CALL, N.ACT_BOTH) else 0
+                pending = r[pc["wrote"]] and not r[pc["replied"]]
+                y_flags[r[pc["sseid"]]] = (call, r[pc["last_c"]] if pending else None)
+        elif prev.get("yesterday_at") is not None:
+            y_at = NAKAMA_EPOCH + timedelta(minutes=prev["yesterday_at"])
+            for r in prev["facts"]:
+                y_flags[r[pc["sseid"]]] = (r[pc["yc"]], r[pc["yl"]])
+
+    D = Dict()
+    cols = ["sseid", "region", "cluster", "cell", "lane", "payment_lane", "com", "soh", "zoh", "stage", "seeking", "inst_min", "wrote", "last_c",
+            "last_a", "replied", "open", "act", "why", "wrote_n", "mtype", "last_from", "upd", "upd_min", "yc", "yl"]
+    facts = []
+    for s in sorted(sites.values(), key=lambda x: x.sseid):
+        st, dm = N.state_at(s, now), dim_of(s)
+        why = sum(N.WHY_BITS[w] for w in st["why"])
+        yc, yl = y_flags.get(s.sseid, (None, None))
+        facts.append([safe_id(s.sseid), *(D(d, dm.get(d)) for d in ("region", "cluster", "cell", "lane", "payment_lane", "com", "soh", "zoh")),
+                      D("stage", s.stage or "(no stage)"), 1 if s.state in N.STUCK_STATES else 0, _mins(s.inst), 1 if st["wrote"] else 0,
+                      _mins(st["last_c"]), _mins(st["last_a"]), 1 if st["replied"] else 0, 1 if st["open"] else 0, D("act", st["act"]), why,
+                      st["wrote_n"], D("mtype", st["mtype"] or "—"), D("last_from", st["last_from"] or "—"), D("upd", s.upd or "—"), _mins(s.upd_at),
+                      yc, yl])
+
+    # trend: the seed (one-off backfill), then what the previous files carried, then today's point (replaced at every run)
+    rows: dict[tuple[str, str], list] = {}
+    seed = REPO_ROOT / "config" / "seed" / "nakama_trend_seed.json"
+    sources = [json.loads(seed.read_text(encoding="utf-8")).get("rows", [])] if seed.exists() else []
+    if prev and prev.get("trend"):
+        sources.append(prev["trend"].get("rows", []))
+    for src in sources:
+        for r in src:
+            rows[(r[0], r[1])] = r
+    tday = today.isoformat()
+    for k in [k for k in rows if k[0] == tday]:
+        del rows[k]
+    for r in N.trend_point(sites, cluster_of, today, now):
+        rows[(tday, r[0])] = [tday, *r]
+    first = (today - timedelta(days=N.TREND_DAYS)).isoformat()
+    trend = sorted((r for r in rows.values() if r[0] > first), key=lambda r: (r[0], r[1]))
+
+    obj = {"section": "nakama", "generated_at": datetime.now(IST).isoformat(timespec="seconds"), "extracted_at": extracted_at,
+           "now_min": _mins(now), "yesterday_at": _mins(y_at), "from_default": "2026-10-01", "epoch": "2020-01-01T00:00+05:30",
+           "age_buckets": [[None if lim == float("inf") else lim, lab] for lim, lab in N.AGE_BUCKETS], "wait24_bucket": N.WAIT24_BUCKET,
+           "why_bits": N.WHY_BITS, "actions": [N.ACT_BOTH, N.ACT_CALL, N.ACT_STUCK, N.ACT_REPLY],
+           "rules": {"installed_days": N.INSTALLED_DAYS, "repeat_times": N.REPEAT_TIMES, "repeat_days": N.REPEAT_DAYS, "reply_hours": N.REPLY_HOURS},
+           "dims": D.values, "cols": cols, "facts": facts, "trend": {"cols": ["day", "cluster", "open", "call", "expedite", "wait24"], "rows": trend}}
+    size = write("nakama.json", obj)
+    return {"rows": len(facts), "bytes": size, "extracted_at": extracted_at, "generated_at": obj["generated_at"]}
+
+
 def publish_subsidy(today: date, since: date) -> dict:
     """Subsidy (D-87): one row per National DBT project in scope. SSE ID + stage + dates; no customer fields."""
     projects, subs, hist, extracted_at = subsidy.load_raw()
@@ -330,6 +438,15 @@ def main() -> int:
     info_nbfc, info_psu = publish_loans(today, since)
     info_orders = publish_orders(today, since)
     info_plan = publish_plan()
+    try:  # D-147: the Nakama EWS tab never stops the rest of the refresh
+        info_nakama = publish_nakama(today)
+    except Exception as e:
+        print(f"Nakama EWS not refreshed ({type(e).__name__})")
+        info_nakama = {}
+        last = previous_nakama()  # keep the last published file, so the tab doesn't go blank
+        if last:
+            write("nakama.json", last)
+            info_nakama = {"rows": len(last.get("facts", [])), "extracted_at": last.get("extracted_at"), "kept": True}
     # The dashboard's "as of" day = the oldest extract among the sections, so month-to-date is never compared with
     # more days of last month than the data actually covers (e.g. one section refreshed today, another yesterday).
     extracted = [datetime.fromisoformat(i["extracted_at"]).astimezone(IST).date() for i in (info_p1, info_p2, info_qhse, info_esc, info_sub, info_nbfc, info_orders) if i.get("extracted_at")]
@@ -339,7 +456,7 @@ def main() -> int:
         "generated_at": datetime.now(IST).isoformat(timespec="seconds"), "as_of_day": day(data_day), "as_of": data_day.isoformat(),
         "epoch": EPOCH.isoformat(), "fy": fy_label(today), "since_day": day(since), "trend_from_day": day(trend_from), "windows": wins,
         "windows_prev": {k: [day(a), day(b)] for k, (a, b) in previous_windows(today).items()},
-        "sections": {"p1": info_p1, "p2": info_p2, "qhse": info_qhse, "escalations": info_esc, "subsidy": info_sub, "nbfc": info_nbfc, "psu": info_psu, "orders": info_orders}, "plan": info_plan,
+        "sections": {"p1": info_p1, "p2": info_p2, "qhse": info_qhse, "escalations": info_esc, "subsidy": info_sub, "nbfc": info_nbfc, "psu": info_psu, "orders": info_orders, "nakama": info_nakama}, "plan": info_plan,
         "lanes": PLAN_LANES,
         "rules": {"timezone": "IST", "tat": "calendar days", "percentile": "inclusive (Sheets PERCENTILE)",
                   "windows": "MTD; L3M / L6M = last complete months; YTD = financial year"},

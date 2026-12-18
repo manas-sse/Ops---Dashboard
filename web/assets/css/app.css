@@ -641,3 +641,13 @@ table.data thead tr.grp-row th { position: static; text-align: center; border-bo
 .qa-wrap table.data tbody td:first-child, .qa-wrap table.data thead tr:not(.grp-row) th:first-child { position: sticky; left: 0; z-index: 2; background: var(--surface); }
 .qa-wrap table.data thead tr:not(.grp-row) th:first-child { background: var(--surface-2); z-index: 3; }
 .qa-wrap table.data tr.total-row td:first-child { background: var(--surface-2, var(--surface)); z-index: 3; }
+
+/* Nakama EWS (D-147) */
+.nk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 10px; }
+.nk-head a.small-btn { text-decoration: none; }
+.nk-from { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.nk-from .lbl { font-size: 12px; color: var(--text-2); }
+.nk-from input { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
+.nk-note { margin: 8px 0 0; }
+.nk-do { margin: 12px 2px 0; font-size: 13px; color: var(--text); }
+.data th.nk-nw, .data td.nk-nw { white-space: nowrap; }

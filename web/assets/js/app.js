@@ -17,6 +17,7 @@ import * as actions from "./pages/actions.js";
 import * as nbfc from "./pages/nbfc.js";
 import * as psu from "./pages/psu.js";
 import * as order from "./pages/orders.js";
+import * as nakama from "./pages/nakama.js";
 
 const PAGES = {
   overview: { mod: overview, title: "Overview", icon: "home" },
@@ -26,6 +27,7 @@ const PAGES = {
   p2: { mod: p2, title: "Installation → Commissioning", nav: "Install → Commissioning", icon: "bolt" },
   qhse: { mod: qhse, title: "QHSE", icon: "shield" },
   esc: { mod: esc, title: "Escalations", icon: "alert" },
+  nk: { mod: nakama, title: "Nakama EWS", icon: "chat" },  // D-147
   hotos: { mod: hotos, title: "# of HOTOs", icon: "users" },
   sub: { mod: sub, title: "Subsidy backlog", icon: "receipt" },
   inst: { mod: inst, title: "Installations vs plan", icon: "calendar" },
@@ -38,7 +40,7 @@ const NAV = [
   { group: "Summary", items: [["overview"], ["act"], ["day"]] },
   { group: "Project journey", items: [["order"], ["hotos"], ["inst"], ["p1"], ["p2"], ["sub"], ["tat"]] },  // D-124: Order -> HOTO first
   { group: "Loan cases", items: [["nbfc"], ["psu"]] },  // D-122
-  { group: "Quality and customer", items: [["qhse"], ["esc"]] },
+  { group: "Quality and customer", items: [["qhse"], ["esc"], ["nk"]] },
 ];
 const STORE_KEY = "opsdash.state.v3";
 const defaults = () => ({

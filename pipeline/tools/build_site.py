@@ -33,6 +33,7 @@ from pipeline.config import REPO_ROOT
 WEB = REPO_ROOT / "web"
 DIST = REPO_ROOT / "dist"
 DATA_FILES = ("meta", "p1", "p2", "qhse", "escalations", "subsidy", "nbfc", "psu", "orders", "plan")
+OPTIONAL_FILES = ("nakama",)  # D-147: the Nakama EWS tab shows a note when its file is missing
 LIMIT_BYTES = 25 * 1024 * 1024  # 25 MB per file: Cloudflare Pages' old limit (D-89), kept as a size guard
 
 HEADERS = """/*
@@ -78,7 +79,7 @@ def build_site() -> Path:
     shutil.copy2(WEB / "index.html", out / "index.html")
     shutil.copytree(WEB / "assets", out / "assets")
     (out / "data").mkdir()
-    for n in DATA_FILES:  # only the published sections, never stray files
+    for n in DATA_FILES + tuple(o for o in OPTIONAL_FILES if (WEB / "data" / f"{o}.json").exists()):  # only the published sections, never stray files
         hits = scan_for_contacts(json.loads((WEB / "data" / f"{n}.json").read_text(encoding="utf-8")))
         if hits:  # D-92: the live site is public
             shutil.rmtree(out)

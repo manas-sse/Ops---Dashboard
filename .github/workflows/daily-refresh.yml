@@ -8,6 +8,9 @@
 #   18:11 IST  evening run
 #   19:41 IST  evening backup: stops if the live data was generated at or after 17:30 IST today, otherwise refreshes
 # A backup reads the live site's data/meta.json first; if it can't read it, it refreshes.
+# Nakama EWS tab only (D-147), every 3 hours: 06:07, 09:07, 12:07, 15:07, 21:07 IST (job "nakama"). It copies the other pages'
+# data from the live site unchanged (meta.json too, so the backups still see the last full refresh), runs the 2 Nakama queries
+# and republishes. The full runs refresh the Nakama tab too. All runs share one queue (concurrency below), so two never publish at once.
 #
 # Secrets (repo Settings > Secrets and variables > Actions), added by the repo owner, never written anywhere else:
 #   METABASE_URL, METABASE_API_KEY   the same values as in the local .env
@@ -21,7 +24,7 @@
 # site shows this run's data within 12 minutes (otherwise the run is red).
 #
 # One-time repo setting: Settings > Pages > Build and deployment > Source = "GitHub Actions".
-name: Dashboard refresh (03:47 + 18:11 IST, backups 06:17 + 19:41)
+name: Dashboard refresh (03:47 + 18:11 IST, backups 06:17 + 19:41, Nakama every 3 h)
 
 on:
   schedule:
@@ -30,6 +33,12 @@ on:
     - cron: "47 0 * * *"   # 00:47 UTC = 06:17 IST: morning backup
     - cron: "41 12 * * *"  # 12:41 UTC = 18:11 IST: evening run
     - cron: "11 14 * * *"  # 14:11 UTC = 19:41 IST: evening backup
+    # Nakama EWS only (D-147): every line starting "37 " is a light run (the jobs below test for that)
+    - cron: "37 0 * * *"   # 00:37 UTC = 06:07 IST
+    - cron: "37 3 * * *"   # 03:37 UTC = 09:07 IST
+    - cron: "37 6 * * *"   # 06:37 UTC = 12:07 IST
+    - cron: "37 9 * * *"   # 09:37 UTC = 15:07 IST
+    - cron: "37 15 * * *"  # 15:37 UTC = 21:07 IST
   workflow_dispatch: {}
 
 concurrency:
@@ -88,8 +97,8 @@ jobs:
   refresh:
     needs: check
     # Runs for the main runs and manual runs (check is skipped), and for a backup unless fresh data is already live.
-    # If the check itself fails, the refresh still runs.
-    if: ${{ !cancelled() && needs.check.outputs.skip != 'true' }}
+    # If the check itself fails, the refresh still runs. Not for the Nakama-only runs ("37 ..." lines).
+    if: ${{ !cancelled() && needs.check.outputs.skip != 'true' && !startsWith(github.event.schedule || '', '37 ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     environment:
@@ -104,17 +113,19 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up GitHub Pages (and find the live site)
+        id: pages
+        uses: actions/configure-pages@v5
+
       - name: Refresh data from Metabase (extract, compute, publish)
         env:
           METABASE_URL: ${{ secrets.METABASE_URL }}
           METABASE_API_KEY: ${{ secrets.METABASE_API_KEY }}
+          SITE_URL: ${{ steps.pages.outputs.base_url }}   # D-147: the Nakama trend carries forward from the live nakama.json
         run: python -m pipeline.run_all
 
       - name: Build the site folder (stops if any email or phone number is found)
         run: python -m pipeline.tools.build_site
-
-      - name: Set up GitHub Pages
-        uses: actions/configure-pages@v5
 
       - name: Hand the site to GitHub Pages
         uses: actions/upload-pages-artifact@v3
@@ -187,4 +198,90 @@ jobs:
               lines = [f"No dashboard data published in this run ({type(e).__name__})."]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
               f.write("\n".join(lines) + "\n")
+          PY
+
+  # D-147: the Nakama EWS tab only, every 3 hours between the full runs ("37 ..." schedule lines). Same publishing safety as above.
+  nakama:
+    name: Nakama EWS only (every 3 hours)
+    if: startsWith(github.event.schedule || '', '37 ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up GitHub Pages (and find the live site)
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Copy the live data, refresh the Nakama tab
+        id: nk
+        env:
+          METABASE_URL: ${{ secrets.METABASE_URL }}
+          METABASE_API_KEY: ${{ secrets.METABASE_API_KEY }}
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python -m pipeline.run_nakama
+
+      - name: Build the site folder (stops if any email or phone number is found)
+        if: steps.nk.outputs.publish == 'true'
+        run: python -m pipeline.tools.build_site
+
+      - name: Hand the site to GitHub Pages
+        if: steps.nk.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+          retention-days: 1
+
+      - name: Give GitHub a moment to register the site package
+        if: steps.nk.outputs.publish == 'true'
+        run: sleep 20
+
+      - name: Publish on GitHub Pages
+        id: deploy
+        if: steps.nk.outputs.publish == 'true'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait a minute before trying again
+        if: steps.nk.outputs.publish == 'true' && steps.deploy.outcome == 'failure'
+        run: sleep 60
+
+      - name: Publish on GitHub Pages (second try)
+        id: deploy2
+        if: steps.nk.outputs.publish == 'true' && steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+
+      - name: Check the live site shows the new Nakama data
+        if: steps.nk.outputs.publish == 'true'
+        env:
+          PAGE_URL: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url }}
+          BUILT: ${{ steps.nk.outputs.generated }}
+        run: |
+          python - <<'PY'
+          import json, os, sys, time, urllib.request
+          built, url = os.environ["BUILT"], os.environ["PAGE_URL"].rstrip("/") + "/data/nakama.json"
+          deadline, live = time.time() + 12 * 60, None
+          while True:
+              try:
+                  req = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "daily-refresh"})
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      live = json.load(r).get("generated_at")
+              except Exception as e:
+                  live = f"unreadable ({type(e).__name__})"
+              if live == built:
+                  print(f"The live site shows this run's Nakama data (generated {built}).")
+                  break
+              if time.time() > deadline:
+                  print(f"::error::The live site still shows Nakama data generated {live}, not this run's {built}, 12 minutes after publishing.")
+                  sys.exit(1)
+              time.sleep(20)
           PY

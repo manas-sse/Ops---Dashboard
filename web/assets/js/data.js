@@ -71,10 +71,11 @@ async function getJSON(path) {
 }
 
 export async function loadAll() {
-  const [meta, p1, p2, qhse, esc, sub, plan, nbfc, psu, orders] = await Promise.all([getJSON("data/meta.json"), getJSON("data/p1.json"), getJSON("data/p2.json"),
+  const [meta, p1, p2, qhse, esc, sub, plan, nbfc, psu, orders, nakama] = await Promise.all([getJSON("data/meta.json"), getJSON("data/p1.json"), getJSON("data/p2.json"),
     getJSON("data/qhse.json"), getJSON("data/escalations.json"), getJSON("data/subsidy.json"), getJSON("data/plan.json").catch(() => ({ months: {} })),
     getJSON("data/nbfc.json").catch(() => null), getJSON("data/psu.json").catch(() => null),  // D-122: a missing loan file only blanks its page
-    getJSON("data/orders.json").catch(() => null)]);  // D-124
+    getJSON("data/orders.json").catch(() => null),  // D-124
+    getJSON("data/nakama.json").catch(() => null)]);  // D-147: a missing Nakama file only blanks its tab
   for (const f of [p1, p2]) {
     f.ci = indexCols(f.cols);
     f.pci = indexCols(f.pending_cols);
@@ -83,9 +84,9 @@ export async function loadAll() {
   qhse.ppci = indexCols(qhse.pp_cols);
   esc.ci = indexCols(esc.cols);
   sub.ci = indexCols(sub.cols);
-  for (const f of [nbfc, psu, orders]) if (f) f.ci = indexCols(f.cols);
-  buildClusterStates([p1, p2, qhse, esc, sub, nbfc, psu, orders]);
-  return { meta, p1, p2, qhse, esc, sub, plan, nbfc, psu, orders };
+  for (const f of [nbfc, psu, orders, nakama]) if (f) f.ci = indexCols(f.cols);
+  buildClusterStates([p1, p2, qhse, esc, sub, nbfc, psu, orders, nakama]);
+  return { meta, p1, p2, qhse, esc, sub, plan, nbfc, psu, orders, nakama };
 }
 
 // D-145: cluster -> state, for the State rows that open into their clusters. Each cluster takes the state most of its rows
